@@ -1,58 +1,59 @@
 import "server-only";
-import type { SupabaseClient } from "@supabase/supabase-js";
 import type { UploadDb, VideoRow } from "./handlers";
+import {
+  abandonUploadRecord,
+  createUploadRecord,
+  finishUploadRecord,
+  getVideoForUpload,
+} from "@/src/db/queries.ts";
 
-/** The error code an RPC raised (the message is the code, see 004_videos.sql). */
-function code(error: { message?: string } | null): string | null {
-  if (!error) return null;
-  const m = error.message ?? "";
-  return /^[a-z_]{3,40}$/.test(m) ? m : "db_error";
-}
-
-/** UploadDb on top of a Supabase client that carries the signed in session. */
-export function createUploadDb(supabase: SupabaseClient): UploadDb {
+/** UploadDb backed by Cloud SQL Drizzle queries for the signed-in user. */
+export function createUploadDb(userId: string | null): UploadDb {
   return {
     async createUpload(clip) {
-      const { data, error } = await supabase
-        .rpc("create_upload", {
-          caption: clip.caption,
-          hashtags: clip.hashtags,
-          bytes: clip.bytes,
-          mime: clip.mime,
-          duration_s: clip.durationS,
-          cover_at: clip.coverAt,
-          visibility: clip.visibility,
-        })
-        .single<{ video_id: string; source_key: string }>();
-      if (error || !data) return { error: code(error) ?? "db_error" };
-      return { videoId: data.video_id, key: data.source_key };
+      if (!userId) return { error: "not_signed_in" };
+      try {
+        return await createUploadRecord(userId, clip);
+      } catch (error) {
+        console.error("createUpload failed:", error);
+        return { error: "db_error" };
+      }
     },
 
     async getVideo(id) {
-      const { data, error } = await supabase
-        .from("videos")
-        .select("id, owner_id, status, source_key, source_bytes, source_mime")
-        .eq("id", id)
-        .maybeSingle();
-      if (error || !data) return null;
-      return {
-        id: data.id,
-        ownerId: data.owner_id,
-        status: data.status,
-        sourceKey: data.source_key,
-        sourceBytes: data.source_bytes === null ? null : Number(data.source_bytes),
-        sourceMime: data.source_mime,
-      } satisfies VideoRow;
+      try {
+        const data = await getVideoForUpload(id);
+        if (!data) return null;
+        return {
+          id: data.id,
+          ownerId: data.ownerId,
+          status: data.status,
+          sourceKey: data.sourceKey,
+          sourceBytes: data.sourceBytes === null ? null : Number(data.sourceBytes),
+          sourceMime: data.sourceMime,
+        } satisfies VideoRow;
+      } catch (error) {
+        console.error("getVideo failed:", error);
+        return null;
+      }
     },
 
     async finishUpload(id) {
-      const { error } = await supabase.rpc("finish_upload", { video_id: id });
-      return code(error);
+      try {
+        return await finishUploadRecord(id);
+      } catch (error) {
+        console.error("finishUpload failed:", error);
+        return "db_error";
+      }
     },
 
     async abandonUpload(id, reason) {
-      const { error } = await supabase.rpc("abandon_upload", { video_id: id, reason });
-      return code(error);
+      try {
+        return await abandonUploadRecord(id, reason);
+      } catch (error) {
+        console.error("abandonUpload failed:", error);
+        return "db_error";
+      }
     },
   };
 }

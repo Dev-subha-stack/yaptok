@@ -43,9 +43,9 @@ export function InboxList({ notices, messagesUnread }: { notices: Notice[]; mess
     <>
       {messages}
     <ul className="mt-2 divide-y divide-divider" data-inbox>
-      {notices.map((n) => (
-        <li key={n.id}>
-          <Link href={noticeHref(n)} prefetch={false} className="flex items-center gap-3 py-3 hover:bg-hover" data-notice={n.kind} data-unread={n.unread}>
+      {notices.map((n, i) => (
+        <li key={n.id} className="anim-fade-up" style={{ animationDelay: `${Math.min(i, 12) * 28}ms` }}>
+          <Link href={noticeHref(n)} prefetch={false} className="flex items-center gap-3 rounded-xl px-2 py-3 transition-colors hover:bg-hover active:scale-[0.99]" data-notice={n.kind} data-unread={n.unread}>
             <span className="relative shrink-0">
               <Avatar name={n.actor.displayName} url={n.actor.avatarUrl} size={44} />
               {n.unread && <span aria-label="New" className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-[var(--page)] bg-[var(--accent)]" />}

@@ -2,144 +2,72 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
-import {
-  PASSWORD_MIN,
-  accountErrorText,
-  birthdateProblem,
-  normalizeUsername,
-} from "@/lib/accounts/validation";
-import { createClient } from "@/lib/supabase/client";
-import { BirthdayFields, birthdayValue, emptyBirthday } from "./BirthdayFields";
-import { FieldNote, FormError, TextField } from "./fields";
-import { useUsernameCheck, usernameNote } from "./useUsernameCheck";
+import { useState } from "react";
+import { signInWithPopup } from "firebase/auth";
+import { firebaseAuthErrorText } from "@/lib/accounts/firebase-error";
+import { useSession, type SessionUser } from "@/lib/store/session";
+import { auth, googleAuthProvider } from "@/src/lib/firebase.ts";
+import { setMemoryToken } from "@/src/lib/client-token.ts";
+import { FormError } from "./fields";
 
 export function SignupForm({ next }: { next: string }) {
   const router = useRouter();
-  const [email, setEmail] = useState("");
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [birthday, setBirthday] = useState(emptyBirthday);
+  const setUser = useSession((s) => s.setUser);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [sentTo, setSentTo] = useState<string | null>(null);
-  const status = useUsernameCheck(username);
 
-  const birthdate = birthdayValue(birthday);
-  const ageProblem = birthday.year.length === 4 ? birthdateProblem(birthdate) : null;
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    setError(null);
-    const name = normalizeUsername(username);
-    if (status.state === "invalid" || status.state === "taken") return setError(usernameNote(status).error!);
-    if (password.length < PASSWORD_MIN) return setError(`Use ${PASSWORD_MIN} or more characters for your password.`);
-    const problem = birthdateProblem(birthdate);
-    if (problem) return setError(accountErrorText(problem));
-
-    const supabase = createClient();
-    if (!supabase) return setError("database not connected");
+  async function signUpWithGoogle() {
     setBusy(true);
+    setError(null);
+    try {
+      const cred = await signInWithPopup(auth, googleAuthProvider);
+      const token = await cred.user.getIdToken();
+      setMemoryToken(token);
 
-    const { data, error } = await supabase.auth.signUp({
-      email: email.trim(),
-      password,
-      options: {
-        // The database trigger reads these and refuses under 13 right away.
-        data: { username: name, birthdate },
-        emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`,
-      },
-    });
-    if (error) {
+      const res = await fetch("/api/auth/session", {
+        method: "POST",
+        credentials: "include",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        setMemoryToken(null);
+        setBusy(false);
+        return setError(body?.error ?? "Could not create your account. Try again.");
+      }
+      const data = (await res.json()) as { user?: SessionUser; admin?: boolean };
+      if (data.user) {
+        setUser(data.user, data.admin);
+      }
+      router.push(data.user?.onboarded ? next : `/welcome?next=${encodeURIComponent(next)}`);
+      router.refresh();
+    } catch (err) {
+      console.error("Google sign-up failed:", err);
       setBusy(false);
-      return setError(accountErrorText(error.message));
+      setError(firebaseAuthErrorText(err, "Could not create your account. Try again."));
     }
-
-    if (!data.session) {
-      // Email confirmation is on: finish on /welcome after the link is opened.
-      setBusy(false);
-      return setSentTo(email.trim());
-    }
-
-    const { error: rpcError } = await supabase.rpc("complete_signup", { username: name, birthdate });
-    if (rpcError) {
-      router.push(`/welcome?next=${encodeURIComponent(next)}`);
-    } else {
-      router.push(next);
-    }
-    router.refresh();
   }
-
-  if (sentTo) {
-    return (
-      <div className="space-y-4 text-[14px] leading-5 text-text">
-        <p>
-          We sent a link to <strong>{sentTo}</strong>. Open it on this device to finish creating
-          your account.
-        </p>
-        <p className="text-text-2">No email after a few minutes? Check your spam folder.</p>
-      </div>
-    );
-  }
-
-  const note = usernameNote(status);
 
   return (
-    <>
-      <form onSubmit={submit} className="space-y-5" noValidate>
-        <TextField
-          label="Email"
-          type="email"
-          autoComplete="email"
-          required
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-        />
-        <TextField
-          label="Username"
-          autoComplete="username"
-          autoCapitalize="none"
-          spellCheck={false}
-          required
-          maxLength={25}
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-          hint={note.hint}
-          error={note.error}
-        />
-        <TextField
-          label="Password"
-          type="password"
-          autoComplete="new-password"
-          required
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          hint={`Use ${PASSWORD_MIN} or more characters`}
-        />
-        <div>
-          <BirthdayFields value={birthday} onChange={setBirthday} />
-          <FieldNote
-            hint="You must be 13 or older. Your birthday is never shown to anyone."
-            error={ageProblem ? accountErrorText(ageProblem) : null}
-          />
-        </div>
-        <FormError message={error} />
-        <div className="flex items-center justify-between pt-4">
-          <Link
-            href={next === "/" ? "/login" : `/login?next=${encodeURIComponent(next)}`}
-            className="-ml-2 rounded px-2 py-2 text-[14px] font-medium text-[var(--link)] hover:bg-hover"
-          >
-            Sign in instead
-          </Link>
-          <button
-            type="submit"
-            disabled={busy || !email || !username || !password || !birthdate}
-            className="btn-primary"
-          >
-            {busy ? "Creating account" : "Create account"}
-          </button>
-        </div>
-      </form>
-    </>
+    <div className="space-y-6">
+      <p className="text-[14px] leading-5 text-text-2">
+        Create your YapTok account with Google, then pick your username and confirm your birthday.
+      </p>
+      <FormError message={error} />
+      <button type="button" disabled={busy} onClick={() => void signUpWithGoogle()} className="btn-primary w-full">
+        {busy ? "Creating account" : "Continue with Google"}
+      </button>
+      <div className="flex items-center justify-between pt-2">
+        <Link
+          href={next === "/" ? "/login" : `/login?next=${encodeURIComponent(next)}`}
+          className="-ml-2 rounded px-2 py-2 text-[14px] font-medium text-[var(--link)] hover:bg-hover"
+        >
+          Sign in instead
+        </Link>
+        <Link href="/" className="text-[14px] text-text-2 hover:underline">
+          Back home
+        </Link>
+      </div>
+    </div>
   );
 }

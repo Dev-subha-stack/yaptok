@@ -2,25 +2,24 @@
 
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { signOut as firebaseSignOut } from "firebase/auth";
 import { accountErrorText, birthdateProblem, normalizeUsername } from "@/lib/accounts/validation";
-import { createClient } from "@/lib/supabase/client";
+import { callRpc } from "@/lib/social/client";
+import { useSession } from "@/lib/store/session";
+import { auth } from "@/src/lib/firebase.ts";
+import { setMemoryToken } from "@/src/lib/client-token.ts";
 import { BirthdayFields, birthdayValue, emptyBirthday } from "./BirthdayFields";
 import { FieldNote, FormError, TextField } from "./fields";
 import { useUsernameCheck, usernameNote } from "./useUsernameCheck";
 
-/**
- * Last sign up step for everyone: confirm the username and give a birthday.
- * Calls complete_signup(), which refuses anyone under 13. In that case the
- * account is deleted straight away, so no data about a child is kept.
- */
 export function WelcomeForm({ suggested, next }: { suggested: string; next: string }) {
   const router = useRouter();
+  const setUser = useSession((s) => s.setUser);
   const [username, setUsername] = useState(suggested);
   const [birthday, setBirthday] = useState(emptyBirthday);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refused, setRefused] = useState(false);
-  // The suggested name is already theirs, so it counts as available.
   const status = useUsernameCheck(username, suggested);
   const birthdate = birthdayValue(birthday);
 
@@ -28,27 +27,33 @@ export function WelcomeForm({ suggested, next }: { suggested: string; next: stri
     e.preventDefault();
     setError(null);
     if (status.state === "invalid" || status.state === "taken") return setError(usernameNote(status).error!);
-    const supabase = createClient();
-    if (!supabase) return setError("database not connected");
 
     const problem = birthdateProblem(birthdate);
     if (problem && problem !== "too_young") return setError(accountErrorText(problem));
 
     setBusy(true);
-    const { error } = await supabase.rpc("complete_signup", {
-      username: normalizeUsername(username),
+    const cleanUsername = normalizeUsername(username);
+    const res = await callRpc("complete_signup", {
+      username: cleanUsername,
       birthdate,
     });
-    if (error) {
-      if (error.message.includes("too_young")) {
-        await supabase.rpc("delete_account");
-        await supabase.auth.signOut();
+    if (!res.ok) {
+      if (res.code === "too_young") {
+        await callRpc("delete_account");
+        setMemoryToken(null);
+        setUser(null, false);
+        await firebaseSignOut(auth).catch(() => {});
+        await fetch("/api/auth/session", { method: "DELETE", credentials: "include" }).catch(() => {});
         setRefused(true);
         router.refresh();
         return;
       }
       setBusy(false);
-      return setError(accountErrorText(error.message));
+      return setError(accountErrorText(res.code));
+    }
+    const prevUser = useSession.getState().user;
+    if (prevUser) {
+      setUser({ ...prevUser, username: cleanUsername, onboarded: true });
     }
     router.push(next);
     router.refresh();

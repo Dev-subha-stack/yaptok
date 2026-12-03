@@ -24,6 +24,7 @@ export type CompletedPart = { partNumber: number; etag: string };
 export type UploadStorage = {
   createMultipart(key: string, mime: string): Promise<string>;
   presignPart(key: string, uploadId: string, partNumber: number, expiresIn: number): Promise<string>;
+  uploadPart?: (key: string, uploadId: string, partNumber: number, body: Uint8Array, contentLength: number) => Promise<string>;
   completeMultipart(key: string, uploadId: string, parts: CompletedPart[]): Promise<void>;
   abortMultipart(key: string, uploadId: string): Promise<void>;
   /** The object's size in bytes, or null when it does not exist. */
@@ -287,4 +288,36 @@ export async function abortUpload(rawBody: unknown, ctx: UploadContext): Promise
   const err = await g.db.abandonUpload(video.id, "cancelled");
   if (err && err !== "not_uploading") return fail(statusForCode(err), err);
   return { status: 200, body: { videoId: video.id, status: "failed" } };
+}
+
+/**
+ * POST /api/upload/part (server-assisted R2 UploadPart fallback when bucket CORS blocks direct PUT).
+ */
+export async function proxyUploadPart(
+  meta: { videoId: unknown; uploadId: unknown; partNumber: unknown },
+  bytes: Uint8Array,
+  ctx: UploadContext,
+): Promise<HandlerResult> {
+  const g = await gate(ctx);
+  if (!g.ok) return g.result;
+  if (!g.storage.uploadPart) return fail(501, "not_configured");
+  const own = await ownUpload(g, meta);
+  if ("status" in own) return own;
+  const { video, uploadId } = own;
+  if (video.status !== "uploading") return fail(409, "not_uploading");
+
+  const partNumber = Number(meta.partNumber);
+  const expectedParts = planParts(video.sourceBytes ?? 0).length;
+  if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > expectedParts) {
+    return fail(400, "bad_parts");
+  }
+  if (bytes.byteLength <= 0 || bytes.byteLength > PART_SIZE) {
+    return fail(400, "bad_parts");
+  }
+  try {
+    const etag = await g.storage.uploadPart(video.sourceKey, uploadId, partNumber, bytes, bytes.byteLength);
+    return { status: 200, body: { partNumber, etag } };
+  } catch (err) {
+    return storageFail(err);
+  }
 }

@@ -13,20 +13,18 @@ function preferNative(video: HTMLVideoElement): boolean {
   return /safari/i.test(ua) && !/chrome|chromium|crios|android|edg/i.test(ua);
 }
 
+function isHlsSource(src: string): boolean {
+  return src.split("?")[0].toLowerCase().endsWith(".m3u8");
+}
+
 export type ClipPlayerHandle = { togglePlay: () => void };
 
+type Burst = { id: number; x: number; y: number; tilt: number };
+
 /**
- * One clip's video.
- *   active   the stream is open and playing, on a loop
- *   preload  the stream is open and buffering its first seconds, paused, so
- *            the swipe to it starts at once
- *   poster   only the cover image
- * Browsers only autoplay without sound, so the feed starts muted; the sound
- * button in the feed turns it on for this clip and every one after it.
- * A tap plays or pauses. With `gestures`: a double tap likes (and a single
- * tap waits a moment to see if a second one comes), a held finger pauses, and
- * a finger held on the right third plays at double speed until it lifts.
- * With `scrub` the bar at the bottom can be dragged.
+ * One clip's video. Plays both HLS playlists and direct R2 video objects
+ * (MP4, MOV, WebM, MKV), with tap-coordinate spring heart bursts and smooth
+ * gesture scrubbing.
  */
 export function ClipPlayer({
   src,
@@ -63,10 +61,11 @@ export function ClipPlayer({
   const [progress, setProgress] = useState(0);
   const [failed, setFailed] = useState(false);
   const [held, setHeld] = useState<HoldAction | null>(null);
-  const [burst, setBurst] = useState(0);
+  const [bursts, setBursts] = useState<Burst[]>([]);
   const [scrubbing, setScrubbing] = useState<{ at: number; total: number } | null>(null);
   const press = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout> | undefined } | null>(null);
   const lastTap = useRef(0);
+  const burstSeq = useRef(0);
   const single = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const swallowClick = useRef(false);
   const open = mode !== "poster" && src !== null;
@@ -79,7 +78,8 @@ export function ClipPlayer({
     let hls: Hls | null = null;
     let cancelled = false;
     setFailed(false);
-    if (preferNative(video)) {
+
+    if (!isHlsSource(src) || preferNative(video)) {
       video.preload = "auto";
       video.src = src;
     } else {
@@ -89,7 +89,6 @@ export function ClipPlayer({
           video.src = src;
           return;
         }
-        // A short clip: a small buffer is plenty, and keeps the next clip's preload cheap.
         hls = new HlsClass({ maxBufferLength: 10, backBufferLength: 10, capLevelToPlayerSize: true });
         hls.on(HlsClass.Events.ERROR, (_e, data) => {
           if (!data.fatal || !hls) return;
@@ -123,8 +122,6 @@ export function ClipPlayer({
     const play = () => {
       video.play().catch((err: unknown) => {
         if (cancelled) return;
-        // Sound without a tap was refused (a fresh visit): start muted instead.
-        // Only that refusal: a play() cut short by the stream attaching is not one.
         if (!video.muted && err instanceof DOMException && err.name === "NotAllowedError") {
           video.muted = true;
           onSoundBlocked?.();
@@ -133,7 +130,6 @@ export function ClipPlayer({
       });
     };
     play();
-    // The stream may not be attached yet on the first clip: try again when it can play.
     video.addEventListener("canplay", play, { once: true });
     return () => {
       cancelled = true;
@@ -143,10 +139,9 @@ export function ClipPlayer({
       try {
         video.currentTime = 0;
       } catch {
-        // Not seekable yet: nothing to rewind.
+        // Not seekable yet.
       }
     };
-    // onWatched is read when the clip leaves; a new function must not restart playback.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, open]);
 
@@ -170,7 +165,6 @@ export function ClipPlayer({
     if (held === "fast") video.playbackRate = 1;
     else void video.play().catch(() => setPaused(true));
     setHeld(null);
-    // The lift that ends a hold is not a tap.
     swallowClick.current = true;
   };
 
@@ -184,6 +178,18 @@ export function ClipPlayer({
     setProgress(video.duration > 0 ? t / video.duration : 0);
   };
 
+  function spawnBurst(clientX: number, clientY: number, el: HTMLElement) {
+    const box = el.getBoundingClientRect();
+    const x = box.width > 0 ? Math.min(84, Math.max(16, ((clientX - box.left) / box.width) * 100)) : 50;
+    const y = box.height > 0 ? Math.min(82, Math.max(18, ((clientY - box.top) / box.height) * 100)) : 50;
+    const id = ++burstSeq.current;
+    const tilt = id % 2 === 0 ? -12 : 10;
+    setBursts((prev) => [...prev.slice(-4), { id, x, y, tilt }]);
+    setTimeout(() => {
+      setBursts((prev) => prev.filter((b) => b.id !== id));
+    }, 820);
+  }
+
   return (
     <div className="absolute inset-0" data-clip-player={mode}>
       <video
@@ -192,9 +198,12 @@ export function ClipPlayer({
         loop
         playsInline
         muted={muted}
-        preload="none"
+        preload={open ? "auto" : "none"}
         onPlay={() => setPaused(false)}
         onPause={() => setPaused(true)}
+        onError={() => {
+          if (open && src) setFailed(true);
+        }}
         onTimeUpdate={(e) => {
           const v = e.currentTarget;
           if (v.duration > 0) setProgress(v.currentTime / v.duration);
@@ -236,12 +245,11 @@ export function ClipPlayer({
             swallowClick.current = false;
             return;
           }
-          // The keyboard (detail 0) and players without gestures act at once.
           if (!gestures || e.detail === 0) return togglePlay();
           clearTimeout(single.current);
           if (isDoubleTap(e.timeStamp, lastTap.current)) {
             lastTap.current = 0;
-            setBurst((n) => n + 1);
+            spawnBurst(e.clientX, e.clientY, e.currentTarget);
             onDoubleTap?.();
             return;
           }
@@ -249,17 +257,28 @@ export function ClipPlayer({
           single.current = setTimeout(togglePlay, DOUBLE_TAP_MS);
         }}
       >
-        {burst > 0 && (
-          <span key={burst} aria-hidden data-heart-burst className="heart-burst pointer-events-none absolute left-1/2 top-1/2">
-            <HeartIcon className="h-28 w-28 text-[var(--accent)] drop-shadow-lg" />
+        {bursts.map((b) => (
+          <span
+            key={b.id}
+            aria-hidden
+            data-heart-burst
+            className="pointer-events-none absolute"
+            style={{ left: `${b.x}%`, top: `${b.y}%`, ["--burst-tilt" as string]: `${b.tilt}deg` }}
+          >
+            <span className="burst-ring absolute left-1/2 top-1/2 h-24 w-24 rounded-full border-2 border-[var(--brand)]/80" />
+            <span className="heart-burst absolute left-1/2 top-1/2">
+              <HeartIcon className="h-24 w-24 text-[var(--brand)] drop-shadow-[0_10px_28px_rgba(252,106,57,0.65)]" />
+            </span>
+          </span>
+        ))}
+        {held === "fast" && (
+          <span className="over-video anim-pop absolute left-1/2 top-6 -translate-x-1/2 rounded-full border border-white/15 bg-black/65 px-3.5 py-1 text-[13px] font-semibold text-white backdrop-blur-md">
+            2x speed
           </span>
         )}
-        {held === "fast" && (
-          <span className="over-video absolute left-1/2 top-6 -translate-x-1/2 rounded-full bg-black/55 px-3 py-1 text-[13px] font-medium text-white">2x speed</span>
-        )}
         {active && paused && !held && scrubbing === null && !failed && src && (
-          <span className="absolute left-1/2 top-1/2 grid h-[72px] w-[72px] -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-black/45">
-            <PlayIcon className="h-10 w-10 text-white" />
+          <span className="anim-pop absolute left-1/2 top-1/2 grid h-[72px] w-[72px] -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white/15 bg-black/50 backdrop-blur-md shadow-2xl">
+            <PlayIcon className="h-10 w-10 translate-x-0.5 text-white" />
           </span>
         )}
       </button>
@@ -269,12 +288,11 @@ export function ClipPlayer({
         </p>
       )}
       {active && !scrub && (
-        <div aria-hidden className="absolute inset-x-0 bottom-0 h-[3px] bg-white/25">
-          <div className="h-full bg-[var(--brand)]" style={{ width: `${Math.round(progress * 1000) / 10}%` }} />
+        <div aria-hidden className="absolute inset-x-0 bottom-0 h-[3px] bg-white/20">
+          <div className="h-full bg-[var(--brand)] transition-[width] duration-150" style={{ width: `${Math.round(progress * 1000) / 10}%` }} />
         </div>
       )}
       {active && scrub && (
-        // A tall touch target around a thin bar. Drags here move through the clip, not the feed.
         <div
           role="slider"
           tabIndex={0}
@@ -284,7 +302,7 @@ export function ClipPlayer({
           aria-valuenow={Math.round(progress * 100)}
           data-no-swipe
           data-scrub
-          className="group absolute inset-x-0 bottom-0 flex h-6 cursor-pointer touch-none items-end"
+          className="group absolute inset-x-0 bottom-0 z-20 flex h-6 cursor-pointer touch-none items-end"
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId);
             seekTo(e.clientX, e.currentTarget);
@@ -300,12 +318,14 @@ export function ClipPlayer({
           }}
         >
           {scrubbing !== null && (
-            <span className="over-video absolute bottom-8 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[14px] font-medium tabular-nums text-white">
+            <span className="over-video anim-pop absolute bottom-8 left-1/2 -translate-x-1/2 rounded-full border border-white/15 bg-black/75 px-3.5 py-1 text-[14px] font-semibold tabular-nums text-white backdrop-blur-md">
               {clipLength(scrubbing.at)} / {clipLength(scrubbing.total)}
             </span>
           )}
-          <div className={`w-full bg-white/25 transition-[height] group-hover:h-[6px] ${scrubbing !== null ? "h-[6px]" : "h-[3px]"}`}>
-            <div className="h-full bg-[var(--brand)]" style={{ width: `${Math.round(progress * 1000) / 10}%` }} />
+          <div className={`w-full bg-white/25 transition-[height] duration-150 group-hover:h-[6px] ${scrubbing !== null ? "h-[6px]" : "h-[3px]"}`}>
+            <div className="relative h-full bg-[var(--brand)]" style={{ width: `${Math.round(progress * 1000) / 10}%` }}>
+              <span className="absolute right-0 top-1/2 h-3 w-3 -translate-y-1/2 translate-x-1/2 scale-0 rounded-full bg-white shadow-md transition-transform duration-150 group-hover:scale-100" />
+            </div>
           </div>
         </div>
       )}

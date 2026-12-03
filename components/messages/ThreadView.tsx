@@ -74,7 +74,7 @@ export function ThreadView({ person, initial }: { person: Creator; initial: Mess
       <ol className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-4 py-4" data-messages>
         {messages.length === 0 && <li className="py-12 text-center text-[14px] text-text-2">Say hi to @{person.username}.</li>}
         {messages.map((m) => (
-          <li key={m.id} className={`flex ${m.mine ? "justify-end" : "justify-start"}`} data-message={m.mine ? "mine" : "theirs"}>
+          <li key={m.id} className={`anim-fade-up flex ${m.mine ? "justify-end" : "justify-start"}`} data-message={m.mine ? "mine" : "theirs"}>
             <div className={`max-w-[78%] ${m.pending ? "opacity-60" : ""}`}>
               {m.video ? (
                 <Link href={`/v/${m.video.id}`} prefetch={false} className="mb-1 block w-[132px] overflow-hidden rounded-xl bg-skeleton" data-message-clip>

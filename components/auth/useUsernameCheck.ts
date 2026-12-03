@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { normalizeUsername, usernameProblem } from "@/lib/accounts/validation";
-import { createClient } from "@/lib/supabase/client";
+import { callRpc } from "@/lib/social/client";
 
 export type UsernameStatus =
   | { state: "idle" }
@@ -12,11 +12,6 @@ export type UsernameStatus =
   | { state: "taken" }
   | { state: "unknown" };
 
-/**
- * Checks a username as it is typed: the format right away, then (after a
- * short pause) whether it is free, through public.username_available().
- * `current` is the person's own username, which always counts as theirs.
- */
 export function useUsernameCheck(input: string, current?: string): UsernameStatus {
   const name = normalizeUsername(input);
   const problem = name ? usernameProblem(name) : null;
@@ -26,13 +21,11 @@ export function useUsernameCheck(input: string, current?: string): UsernameStatu
     if (!name || problem || name === current) return;
     let live = true;
     const timer = setTimeout(async () => {
-      const supabase = createClient();
-      if (!supabase) return;
-      const { data, error } = await supabase.rpc("username_available", { name });
+      const res = await callRpc<boolean>("username_available", { name });
       if (!live) return;
       setResult({
         name,
-        status: error ? { state: "unknown" } : data ? { state: "available" } : { state: "taken" },
+        status: !res.ok ? { state: "unknown" } : res.data ? { state: "available" } : { state: "taken" },
       });
     }, 350);
     return () => {

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Avatar } from "@/components/Avatar";
 import { useFollow } from "@/components/feed/useSocial";
 import { ClipGrid } from "@/components/feed/ClipGrid";
-import { ClipIcon, VerifiedIcon } from "@/components/icons";
+import { ChartIcon, ClipIcon, VerifiedIcon } from "@/components/icons";
 import { compactCount } from "@/lib/feed/format";
 import type { Profile, ProfileTab } from "@/lib/feed/server";
 import type { Clip } from "@/lib/feed/types";
@@ -72,7 +72,7 @@ export function ProfileView({
   const toggleFollow = useFollow(signedIn, `/@${profile.username}`);
 
   return (
-    <div className="mx-auto max-w-[960px] px-4 py-6 sm:px-6" data-profile={profile.username}>
+    <div className="anim-fade-up mx-auto max-w-[960px] px-4 py-6 sm:px-6" data-profile={profile.username}>
       <header className="flex flex-col items-center gap-4 text-center sm:flex-row sm:items-start sm:gap-6 sm:text-left">
         <Avatar name={profile.displayName} url={profile.avatarUrl} size={96} />
         <div className="min-w-0 flex-1">
@@ -95,9 +95,15 @@ export function ProfileView({
             </Link>
           )}
           {mine ? (
-            <Link href="/settings" className="btn-ghost">
-              Edit profile
-            </Link>
+            <>
+              <Link href="/studio" className="btn-ghost juicy-btn">
+                <ChartIcon className="h-4 w-4" />
+                Studio
+              </Link>
+              <Link href="/settings" className="btn-ghost juicy-btn">
+                Edit profile
+              </Link>
+            </>
           ) : (
             follows &&
             !profile.banned && (

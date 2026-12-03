@@ -5,7 +5,7 @@ import { ThreadView } from "@/components/messages/ThreadView";
 import { getCurrentUser } from "@/lib/auth";
 import { flagOn } from "@/lib/flags";
 import { readThread } from "@/lib/social/messages";
-import { createClient } from "@/lib/supabase/server";
+import { queryDmThread } from "@/src/db/queries.ts";
 
 export const metadata = { title: "Messages | YapTok" };
 
@@ -15,9 +15,7 @@ async function Conversation({ params }: { params: PageProps<"/messages/[username
   const user = await getCurrentUser();
   if (!(await flagOn("messages", user?.id ?? null)) || !/^[A-Za-z0-9_]{3,24}$/.test(username)) notFound();
   if (!user) redirect(`/login?next=/messages/${username}`);
-  const supabase = await createClient();
-  // Null: no such account, or it is you.
-  const thread = readThread(supabase ? (await supabase.rpc("dm_thread", { p_username: username })).data : null);
+  const thread = readThread(await queryDmThread(user.id, username).catch(() => null));
   if (!thread) notFound();
   return <ThreadView person={thread.with} initial={thread.messages} />;
 }

@@ -4,9 +4,10 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { Avatar } from "@/components/Avatar";
 import { VerifiedIcon } from "@/components/icons";
+import { getCurrentUser } from "@/lib/auth";
 import { readCreators } from "@/lib/discover/types";
 import { compactCount } from "@/lib/feed/format";
-import { createClient } from "@/lib/supabase/server";
+import { queryFollowList } from "@/src/db/queries.ts";
 
 export const metadata = { title: "Followers | YapTok" };
 
@@ -14,9 +15,11 @@ async function People({ params }: { params: PageProps<"/u/[handle]/[list]">["par
   await connection();
   const { handle, list } = await params;
   if ((list !== "followers" && list !== "following") || !/^[A-Za-z0-9_]{3,24}$/.test(handle)) notFound();
-  const supabase = await createClient();
-  // Null: no database, the flag is off, or no such account. All the same page to a visitor.
-  const data = supabase ? ((await supabase.rpc("follow_list", { p_username: handle, p_kind: list })).data as { username?: string; people?: unknown } | null) : null;
+  const user = await getCurrentUser();
+  const data = (await queryFollowList(user?.id ?? null, handle, list).catch(() => null)) as {
+    username?: string;
+    people?: unknown;
+  } | null;
   if (!data?.username) notFound();
   const people = readCreators(data.people);
   const tab = (kind: string, label: string) => (

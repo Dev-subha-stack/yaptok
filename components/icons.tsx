@@ -143,6 +143,26 @@ export const ClipIcon = line(
     <path d="m10.5 9.5 4 2.5-4 2.5z" />
   </>,
 );
+export const CompassIcon = line(
+  <>
+    <circle cx="12" cy="12" r="9" />
+    <polygon points="15.5 8.5 13.4 13.4 8.5 15.5 10.6 10.6" />
+  </>,
+);
+export const UsersIcon = line(
+  <>
+    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+    <circle cx="9" cy="7" r="4" />
+    <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+    <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+  </>,
+);
+export const SquarePlusIcon = line(
+  <>
+    <rect x="3" y="3" width="18" height="18" rx="5" />
+    <path d="M12 8v8M8 12h8" />
+  </>,
+);
 
 /** The small "verified" badge next to a creator's name. */
 export function VerifiedIcon({ className }: IconProps) {

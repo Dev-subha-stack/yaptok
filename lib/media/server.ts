@@ -1,27 +1,29 @@
 import "server-only";
 import { flagOn } from "@/lib/flags";
-import { createClient } from "@/lib/supabase/server";
 import { readR2Config } from "@/lib/upload/env";
 import { createR2Client } from "@/lib/upload/r2";
+import { getAuthFromRequest } from "@/src/lib/auth-server.ts";
 import type { MediaContext } from "./media";
 import { createMediaStorage } from "./r2";
+import { queryVideoById } from "@/src/db/queries.ts";
 
-/** The real Supabase, flag and R2 for /api/media/[video]/[...path]. */
-export async function mediaContext(): Promise<MediaContext> {
-  const supabase = await createClient();
+/** The real Cloud SQL, flag and R2 for /api/media/[video]/[...path]. */
+export async function mediaContext(request?: Request): Promise<MediaContext> {
+  const user = await getAuthFromRequest(request);
   const r2 = readR2Config();
   return {
-    db: supabase
-      ? {
-          async watchVideo(id) {
-            // Null unless the person asking may see the clip (007_feed.sql).
-            const { data, error } = await supabase.rpc("video_by_id", { p_video: id });
-            const row = data as { status?: string; mine?: boolean; hls_key?: string | null } | null;
-            if (error || !row?.status) return null;
-            return { status: row.status, is_owner: row.mine === true, hls_key: row.hls_key ?? null };
-          },
+    db: {
+      async watchVideo(id) {
+        try {
+          const row = await queryVideoById(user?.id ?? null, id);
+          if (!row?.status) return null;
+          return { status: row.status, is_owner: row.mine === true, hls_key: row.hls_key ?? null };
+        } catch (error) {
+          console.error("watchVideo failed:", error);
+          return null;
         }
-      : null,
+      },
+    },
     flagOn: () => flagOn("feed"),
     storage: r2 ? createMediaStorage(createR2Client(r2), r2.bucket) : null,
   };

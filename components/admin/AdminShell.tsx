@@ -45,7 +45,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
 export function PreviewNote() {
   return (
     <p role="status" className="mb-4 rounded-xl border border-divider bg-hover px-4 py-3 text-[14px] text-text" data-admin-preview>
-      <span className="font-medium">database not connected.</span> These rows are made up so you can look around. Nothing can be changed until Supabase is connected.
+      <span className="font-medium">database not connected.</span> These rows are made up so you can look around. Nothing can be changed until the database is connected.
     </p>
   );
 }

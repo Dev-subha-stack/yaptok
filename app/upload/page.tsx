@@ -10,7 +10,7 @@ export const metadata = { title: "Upload | YapTok" };
 async function UploadGate() {
   const state = await uploadPageState();
   if (state.kind === "no-db") {
-    return <Uploader settings={state.settings} recordOn={false} blocked="database not connected. This is a preview of the upload form: posting needs Supabase and storage." />;
+    return <Uploader settings={state.settings} recordOn={false} blocked="Database not connected. Connect PostgreSQL and R2 storage to post clips." />;
   }
   if (state.kind === "off") {
     notFound();

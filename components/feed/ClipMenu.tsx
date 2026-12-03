@@ -38,7 +38,11 @@ export function ClipMenu({ clip, signedIn, children }: { clip: Clip; signedIn: b
   }, [open]);
 
   const canReport = reports && !clip.mine;
-  if (!canReport && !clip.mine && !admin) return null;
+  // Keep ClipMenu for delete / admin actions (Report also has a direct rail button).
+  if (!clip.mine && !admin) {
+    if (!canReport) return null;
+    return null;
+  }
 
   async function remove() {
     const res = await callRpc("delete_video", { video_id: clip.id });
@@ -48,7 +52,7 @@ export function ClipMenu({ clip, signedIn, children }: { clip: Clip; signedIn: b
     router.refresh();
   }
 
-  const row = "flex h-11 w-full items-center gap-3 px-4 text-left text-[14px] text-text hover:bg-hover";
+  const row = "flex h-11 w-full items-center gap-3 px-4 text-left text-[14px] text-text transition-colors hover:bg-hover";
   return (
     <div ref={ref} className="relative" data-no-swipe>
       <button
@@ -61,12 +65,12 @@ export function ClipMenu({ clip, signedIn, children }: { clip: Clip; signedIn: b
           setOpen(!open);
           setConfirming(false);
         }}
-        className="grid h-12 w-12 place-items-center rounded-full bg-black/35 backdrop-blur-sm desk:bg-white/10 desk:hover:bg-white/20"
+        className="juicy-btn grid h-11 w-11 place-items-center rounded-full border border-white/10 bg-black/45 backdrop-blur-md transition-all duration-200 hover:scale-110 hover:border-white/25 hover:bg-black/65"
       >
         {children}
       </button>
       {open && (
-        <div role="menu" style={{ boxShadow: "var(--menu-shadow)" }} className="absolute bottom-14 right-0 z-40 w-[220px] overflow-hidden rounded-xl bg-surface py-1">
+        <div role="menu" style={{ boxShadow: "var(--menu-shadow)" }} className="anim-menu absolute bottom-14 right-0 z-40 w-[220px] overflow-hidden rounded-2xl border border-divider bg-surface py-1">
           {canReport && (
             <button
               role="menuitem"

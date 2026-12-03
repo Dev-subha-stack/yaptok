@@ -40,7 +40,7 @@ export function DbNotConnected() {
     <div role="status" className="rounded-xl border border-divider bg-hover px-4 py-3 text-[14px] leading-5 text-text">
       <p className="font-medium">database not connected</p>
       <p className="mt-1 text-text-2">
-        Accounts need Supabase. Add the publishable key to <code>.env.local</code> (see{" "}
+        Accounts need a database connection. Add your database settings to <code>.env.local</code> (see{" "}
         <code>.env.example</code>) and restart.
       </p>
     </div>

@@ -193,9 +193,9 @@ export function CommentsSheet({ clip, signedIn }: { clip: Clip; signedIn: boolea
           data-comment-like
           onClick={() => like(c)}
           disabled={!signedIn}
-          className="flex w-9 shrink-0 flex-col items-center gap-0.5 pt-1 text-[11px] text-text-2 disabled:opacity-60"
+          className="juicy-btn flex w-9 shrink-0 flex-col items-center gap-0.5 pt-1 text-[11px] text-text-2 disabled:opacity-60"
         >
-          <HeartIcon className={`h-5 w-5 ${c.liked ? "text-[var(--accent)]" : "text-text-3"}`} />
+          <HeartIcon className={`h-5 w-5 transition-transform duration-200 ${c.liked ? "anim-pop text-[var(--brand)]" : "text-text-3"}`} />
           {c.likeCount > 0 && compactCount(c.likeCount)}
         </button>
       )}
@@ -207,8 +207,8 @@ export function CommentsSheet({ clip, signedIn }: { clip: Clip; signedIn: boolea
       <ul className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-3" data-comments>
         {items === null && <li className="text-[14px] text-text-2">Loading comments</li>}
         {items?.length === 0 && !error && <li className="py-8 text-center text-[14px] text-text-2">No comments yet. Say something nice.</li>}
-        {items?.map((c) => (
-          <li key={c.id}>
+        {items?.map((c, idx) => (
+          <li key={c.id} className="anim-fade-up" style={{ animationDelay: `${Math.min(idx, 10) * 25}ms` }}>
             {row(c, false)}
             {threads && c.replyCount > 0 && !replies[c.id] && (
               <button type="button" data-open-replies onClick={() => void openReplies(c)} className="ml-11 mt-1 text-[12px] font-medium text-text-2 hover:text-text">

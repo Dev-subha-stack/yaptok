@@ -44,3 +44,5 @@ next-env.d.ts
 
 # made by `npm run db:migrations > all-migrations.sql`
 /all-migrations.sql
+/.yaptok-media
+

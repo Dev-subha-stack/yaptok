@@ -21,8 +21,16 @@ export type R2Config = {
  */
 export function readR2Config(): R2Config | null {
   const env = process.env;
-  const [accountId, accessKeyId, secretAccessKey, bucket] = R2_ENV.map((name) => env[name]?.trim());
+  const endpointRaw = env["R2_ENDPOINT"]?.trim();
+  const endpoint = endpointRaw && /^https?:\/\//.test(endpointRaw) ? endpointRaw.replace(/\/+$/, "") : undefined;
+  let accountId = env["R2_ACCOUNT_ID"]?.trim() ?? "";
+  if (!accountId && endpoint) {
+    const match = /^https?:\/\/([a-z0-9-]+)\.r2\.cloudflarestorage\.com/i.exec(endpoint);
+    if (match) accountId = match[1];
+  }
+  const accessKeyId = env["R2_ACCESS_KEY_ID"]?.trim() ?? "";
+  const secretAccessKey = env["R2_SECRET_ACCESS_KEY"]?.trim() ?? "";
+  const bucket = env["R2_BUCKET"]?.trim() ?? "";
   if (!accountId || !accessKeyId || !secretAccessKey || !bucket) return null;
-  const endpoint = env["R2_ENDPOINT"]?.trim();
-  return { accountId, accessKeyId, secretAccessKey, bucket, ...(endpoint && /^https?:\/\//.test(endpoint) ? { endpoint } : {}) };
+  return { accountId, accessKeyId, secretAccessKey, bucket, ...(endpoint ? { endpoint } : {}) };
 }

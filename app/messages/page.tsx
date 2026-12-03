@@ -2,25 +2,21 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { DbNotConnected } from "@/components/auth/AuthCard";
 import { Avatar } from "@/components/Avatar";
 import { getCurrentUser } from "@/lib/auth";
 import { timeAgo } from "@/lib/feed/format";
 import { flagOn } from "@/lib/flags";
 import { previewText, readThreads } from "@/lib/social/messages";
-import { readSupabaseConfig } from "@/lib/supabase/env";
-import { createClient } from "@/lib/supabase/server";
+import { queryDmThreads } from "@/src/db/queries.ts";
 
 export const metadata = { title: "Messages | YapTok" };
 
 async function Threads() {
   await connection();
-  if (!readSupabaseConfig()) return <DbNotConnected />;
   const user = await getCurrentUser();
   if (!(await flagOn("messages", user?.id ?? null))) notFound();
   if (!user) redirect("/login?next=/messages");
-  const supabase = await createClient();
-  const threads = readThreads(supabase ? (await supabase.rpc("dm_threads")).data : null);
+  const threads = readThreads(await queryDmThreads(user.id).catch(() => []));
   if (threads.length === 0) {
     return (
       <div className="mt-16 text-center" data-threads-empty>

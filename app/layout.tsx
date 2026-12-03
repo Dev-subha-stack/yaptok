@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Suspense } from "react";
-import { Roboto } from "next/font/google";
+import { Plus_Jakarta_Sans } from "next/font/google";
 import { OnboardingGuard } from "@/components/OnboardingGuard";
 import { AdminShortcut } from "@/components/shell/AdminShortcut";
 import { Banner, BottomBar, SideRail } from "@/components/shell/Nav";
@@ -11,10 +11,10 @@ import { themeScript } from "@/lib/theme";
 import { siteConfig } from "@/site.config";
 import "./globals.css";
 
-const roboto = Roboto({
+const plusJakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
-  weight: ["400", "500", "700"],
-  variable: "--font-roboto",
+  weight: ["400", "500", "600", "700", "800"],
+  variable: "--font-jakarta",
 });
 
 export const metadata: Metadata = {
@@ -31,7 +31,7 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     // suppressHydrationWarning: the inline script adds the "dark" class before React hydrates.
-    <html lang="en" className={`${roboto.variable} h-full antialiased`} suppressHydrationWarning>
+    <html lang="en" className={`${plusJakarta.variable} h-full antialiased`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
@@ -48,7 +48,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <Suspense fallback={null}>
           <SideRail />
         </Suspense>
-        <div className="pb-[var(--bottom-bar)] desk:pl-[220px]">
+        <div className="pb-[var(--bottom-bar)] desk:pl-[240px]">
           <Banner />
           <main id="content" tabIndex={-1} className="min-w-0 outline-none">
             {children}

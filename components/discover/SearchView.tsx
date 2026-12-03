@@ -31,7 +31,7 @@ function Tags({ tags, linked }: { tags: TagCount[]; linked: boolean }) {
         return (
           <li key={t.tag}>
             {linked ? (
-              <Link href={`/tag/${t.tag}`} prefetch={false} className={`${cls} hover:bg-hover`}>
+              <Link href={`/tag/${t.tag}`} prefetch={false} className={`${cls} transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--nav-active-border)] hover:bg-hover active:scale-95`}>
                 {inner}
               </Link>
             ) : (
@@ -49,7 +49,7 @@ function People({ people }: { people: Creator[] }) {
     <ul className="-mx-4 flex gap-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0">
       {people.map((p) => (
         <li key={p.id} className="shrink-0">
-          <Link href={`/@${p.username}`} prefetch={false} className="card flex w-[132px] flex-col items-center gap-1.5 px-3 py-4 text-center hover:bg-hover">
+          <Link href={`/@${p.username}`} prefetch={false} className="card flex w-[132px] flex-col items-center gap-1.5 px-3 py-4 text-center hover:-translate-y-0.5 hover:border-[var(--nav-active-border)] hover:bg-hover active:scale-95">
             <Avatar name={p.displayName} url={p.avatarUrl} size={56} />
             <span className="flex max-w-full items-center gap-1 text-[14px] font-medium text-text">
               <span className="truncate">@{p.username}</span>
@@ -83,7 +83,7 @@ export function SearchView({
 }) {
   const nothing = results && results.people.length === 0 && results.tags.length === 0 && results.clips.length === 0;
   return (
-    <div className="mx-auto max-w-[960px] px-4 py-6 sm:px-6" data-search>
+    <div className="anim-fade-up mx-auto max-w-[960px] px-4 py-6 sm:px-6" data-search>
       <form method="get" action="/search" role="search" className="relative">
         <SearchIcon className="pointer-events-none absolute left-4 top-3.5 h-5 w-5 text-icon" />
         <input

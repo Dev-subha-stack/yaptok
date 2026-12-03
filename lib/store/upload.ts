@@ -12,6 +12,8 @@ import {
   type UploadLimits,
   type Visibility,
 } from "@/lib/upload/rules";
+import { auth } from "@/src/lib/firebase.ts";
+import { getMemoryToken, setMemoryToken } from "@/src/lib/client-token.ts";
 
 /**
  * Where an upload is:
@@ -65,16 +67,88 @@ let file: File | null = null;
 let running: { controller: AbortController; videoId: string | null; uploadId: string | null } | null = null;
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 
+async function currentBearerToken(): Promise<string | null> {
+  const mem = getMemoryToken();
+  if (mem) return mem;
+  if (auth.currentUser) {
+    try {
+      const fresh = await auth.currentUser.getIdToken();
+      setMemoryToken(fresh);
+      return fresh;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+async function authHeaders(extra?: Record<string, string>): Promise<Record<string, string>> {
+  const token = await currentBearerToken();
+  return {
+    ...(extra ?? {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
 async function postJson<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch(path, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    credentials: "include",
+    headers: await authHeaders({ "content-type": "application/json" }),
     body: JSON.stringify(body),
     signal,
   });
   const json = (await res.json().catch(() => ({}))) as T & { error?: string; message?: string };
   if (!res.ok) throw new Error(json.message || uploadErrorText(json.error));
   return json;
+}
+
+function parsePartNumber(url: string): number {
+  try {
+    const parsed = new URL(url, window.location.href);
+    const n = Number(parsed.searchParams.get("partNumber"));
+    return Number.isInteger(n) && n > 0 ? n : 1;
+  } catch {
+    return 1;
+  }
+}
+
+async function proxyPutPart(
+  videoId: string,
+  uploadId: string,
+  partNumber: number,
+  body: Blob,
+  onLoaded: (loaded: number) => void,
+  signal: AbortSignal,
+): Promise<string> {
+  const token = await currentBearerToken();
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/upload/part");
+    xhr.withCredentials = true;
+    if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    xhr.setRequestHeader("x-upload-video-id", videoId);
+    xhr.setRequestHeader("x-upload-upload-id", uploadId);
+    xhr.setRequestHeader("x-upload-part-number", String(partNumber));
+    xhr.upload.onprogress = (e) => onLoaded(e.loaded);
+    xhr.onload = () => {
+      if (xhr.status < 200 || xhr.status >= 300) {
+        return reject(new Error(`Server answered ${xhr.status}`));
+      }
+      try {
+        const json = JSON.parse(xhr.responseText) as { etag?: string };
+        if (!json.etag) return reject(new Error("missing ETag"));
+        resolve(json.etag);
+      } catch {
+        reject(new Error("invalid response"));
+      }
+    };
+    xhr.onerror = () => reject(new Error("network error"));
+    xhr.ontimeout = () => reject(new Error("timed out"));
+    xhr.onabort = () => reject(new UploadCancelled());
+    signal.addEventListener("abort", () => xhr.abort(), { once: true });
+    xhr.send(body);
+  });
 }
 
 function blank() {
@@ -110,7 +184,11 @@ export const useUpload = create<UploadState>((set, get) => {
     const ask = async () => {
       if (get().videoId !== videoId || get().phase !== "processing") return;
       try {
-        const res = await fetch(`/api/videos/${videoId}/status`, { cache: "no-store" });
+        const res = await fetch(`/api/videos/${videoId}/status`, {
+          cache: "no-store",
+          credentials: "include",
+          headers: await authHeaders(),
+        });
         if (res.status === 403) {
           // The processing flag is off: the clip waits in the queue until the owner turns it on.
           return set({ line: "Uploaded. It goes live once processing is switched on." });
@@ -128,7 +206,7 @@ export const useUpload = create<UploadState>((set, get) => {
       }
       pollTimer = setTimeout(ask, STATUS_POLL_MS);
     };
-    pollTimer = setTimeout(ask, 1500);
+    pollTimer = setTimeout(ask, 150);
   }
 
   return {
@@ -194,7 +272,21 @@ export const useUpload = create<UploadState>((set, get) => {
           const parts = await uploadParts({
             file: picked,
             parts: signed.parts,
-            putPart: xhrPutPart,
+            putPart: async (url, body, onLoaded, signal) => {
+              if (url.startsWith("/")) {
+                return proxyPutPart(signed.videoId, signed.uploadId, parsePartNumber(url), body, onLoaded, signal);
+              }
+              try {
+                return await xhrPutPart(url, body, onLoaded, signal);
+              } catch (err) {
+                if (signal.aborted || err instanceof UploadCancelled) throw err;
+                const msg = err instanceof Error ? err.message : "";
+                if (msg.includes("CORS") || msg === "network error") {
+                  return proxyPutPart(signed.videoId, signed.uploadId, parsePartNumber(url), body, onLoaded, signal);
+                }
+                throw err;
+              }
+            },
             signal: controller.signal,
             onProgress: (sent) => {
               const speed = meter.add(sent);

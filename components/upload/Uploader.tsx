@@ -11,9 +11,9 @@ import { Recorder } from "./Recorder";
 
 function Bar({ value }: { value: number | null }) {
   return (
-    <div className="h-2 overflow-hidden rounded-full bg-[var(--progress-track)]" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={value ?? undefined}>
+    <div className="h-2.5 overflow-hidden rounded-full bg-[var(--progress-track)]" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={value ?? undefined}>
       <div
-        className={`h-full rounded-full bg-[var(--progress)] transition-[width] duration-300 ${value === null ? "w-1/3 animate-pulse" : ""}`}
+        className={`anim-sheen relative h-full overflow-hidden rounded-full bg-[var(--progress)] transition-[width] duration-300 ease-out ${value === null ? "w-1/3 animate-pulse" : ""}`}
         style={value === null ? undefined : { width: `${value}%` }}
       />
     </div>
@@ -22,8 +22,8 @@ function Bar({ value }: { value: number | null }) {
 
 function Step({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="mx-auto max-w-[480px] py-10 text-center" data-upload-step>
-      <h2 className="text-[20px] font-medium leading-7 text-text">{title}</h2>
+    <div className="anim-fade-up mx-auto max-w-[480px] py-10 text-center" data-upload-step>
+      <h2 className="text-[20px] font-semibold leading-7 text-text">{title}</h2>
       <div className="mt-4 space-y-3 text-[14px] leading-5 text-text-2">{children}</div>
     </div>
   );
@@ -84,9 +84,11 @@ export function Uploader({ settings, recordOn, blocked }: { settings: PublicSett
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
-        className={`mx-auto flex max-w-[560px] flex-col items-center rounded-2xl border-2 border-dashed px-6 py-12 text-center ${dragging ? "border-[var(--brand)] bg-hover" : "border-divider"}`}
+        className={`anim-fade-up mx-auto flex max-w-[560px] flex-col items-center rounded-2xl border-2 border-dashed px-6 py-12 text-center transition-all duration-200 ${
+          dragging ? "scale-[1.015] border-[var(--brand)] bg-hover shadow-[0_0_32px_rgba(252,106,57,0.14)]" : "border-divider"
+        }`}
       >
-        <span className="grid h-20 w-20 place-items-center rounded-full bg-hover text-[var(--link)]">
+        <span className="anim-float grid h-20 w-20 place-items-center rounded-full border border-divider bg-hover text-[var(--brand)] shadow-inner">
           <UploadIcon className="h-9 w-9" />
         </span>
         <h2 className="mt-5 text-[20px] font-medium leading-7 text-text">Post a clip</h2>
@@ -134,7 +136,7 @@ export function Uploader({ settings, recordOn, blocked }: { settings: PublicSett
   if (s.phase === "editing") {
     const tags = parseHashtags(s.hashtagsText);
     return (
-      <div className="grid gap-6 desk:grid-cols-[280px_1fr]" data-upload-form>
+      <div className="anim-fade-up grid gap-6 desk:grid-cols-[280px_1fr]" data-upload-form>
         <div>
           <div className="mx-auto aspect-[9/16] w-full max-w-[280px] overflow-hidden rounded-2xl bg-black">
             {s.previewUrl && (
@@ -297,7 +299,7 @@ export function Uploader({ settings, recordOn, blocked }: { settings: PublicSett
   if (s.phase === "live") {
     return (
       <Step title="Your clip is live">
-        <span className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-[color-mix(in_srgb,var(--ok)_18%,transparent)] text-ok">
+        <span className="anim-pop mx-auto grid h-16 w-16 place-items-center rounded-full bg-[color-mix(in_srgb,var(--ok)_18%,transparent)] text-ok">
           <CheckIcon className="h-8 w-8" />
         </span>
         <div className="flex justify-center gap-2 pt-2">

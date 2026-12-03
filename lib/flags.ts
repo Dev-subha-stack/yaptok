@@ -1,12 +1,10 @@
 import "server-only";
 import { cache } from "react";
-import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { getCurrentUser } from "@/lib/auth";
-import { FALLBACK_MODES, evaluateFlag, isFlagMode, type Flag } from "@/lib/flags-core";
-import { readSupabaseConfig } from "@/lib/supabase/env";
+import { FALLBACK_MODES, evaluateFlag, type Flag } from "@/lib/flags-core";
+import { queryFlags } from "@/src/db/queries.ts";
 
 export type FlagsResult = {
-  /** "table" when read from public.feature_flags, "fallback" otherwise. */
   source: "table" | "fallback";
   flags: Flag[];
 };
@@ -26,34 +24,21 @@ function fallback(): FlagsResult {
 }
 
 /**
- * All flags, read once per request (React cache dedupes the calls).
- * Flags are public, so this uses a plain client without the session cookie.
+ * All flags, read once per request from Cloud SQL.
  */
 export const getFlags = cache(async (): Promise<FlagsResult> => {
-  const config = readSupabaseConfig();
-  if (!config) return fallback();
-
-  const supabase = createSupabaseClient(config.url, config.key, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-  const { data, error } = await supabase
-    .from("feature_flags")
-    .select("key, label, description, mode, users, updated_at")
-    .order("key");
-  if (error || !data) return fallback();
-
-  return {
-    source: "table",
-    flags: data
-      .filter((row) => isFlagMode(row.mode))
-      .map((row) => ({ ...row, users: row.users ?? [] }) as Flag),
-  };
+  try {
+    const flags = await queryFlags();
+    if (flags.length === 0) return fallback();
+    return { source: "table", flags };
+  } catch (error) {
+    console.error("Failed to load feature flags:", error);
+    return fallback();
+  }
 });
 
 /**
  * Is the feature on for this person?
- * Leave userId out to check the person making the request.
- * Pass null to check for a signed out visitor.
  */
 export async function flagOn(key: string, userId?: string | null): Promise<boolean> {
   const { flags } = await getFlags();
@@ -66,7 +51,6 @@ export async function flagOn(key: string, userId?: string | null): Promise<boole
 
 /**
  * Every flag evaluated for one person, for the browser store.
- * Only true or false goes to the browser, never the user id lists.
  */
 export async function evaluateAllFlags(userId: string | null): Promise<Record<string, boolean>> {
   const { flags } = await getFlags();

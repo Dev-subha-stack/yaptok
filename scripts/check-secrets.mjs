@@ -62,7 +62,7 @@ const patterns = [
 ];
 
 const skipDirs = new Set(["node_modules", ".git", ".next", "out", "build", "coverage"]);
-const skipFiles = new Set(["package-lock.json"]);
+const skipFiles = new Set(["package-lock.json", "firebase-applet-config.json"]);
 const binaryExt = /\.(ico|png|jpe?g|gif|webp|avif|svg|woff2?|ttf|otf|mp4|webm|pdf|zip|gz)$/i;
 
 function skipped(file) {

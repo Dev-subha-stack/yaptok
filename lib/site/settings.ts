@@ -1,21 +1,18 @@
 import "server-only";
 import { cache } from "react";
-import { createClient as createSupabaseClient } from "@supabase/supabase-js";
-import { readSupabaseConfig } from "@/lib/supabase/env";
 import { DEFAULT_SETTINGS, readSettings, type PublicSettings } from "./settings-core";
+import { querySettings } from "@/src/db/queries.ts";
 
 /**
- * The site settings, read once per request. They are public rows, so this
- * uses a plain client without the session cookie. Never cached across
- * requests: a change in /admin/settings shows on the next page load.
+ * The site settings, read once per request from Cloud SQL.
  */
 export const getSettings = cache(async (): Promise<PublicSettings> => {
-  const config = readSupabaseConfig();
-  if (!config) return DEFAULT_SETTINGS;
-  const supabase = createSupabaseClient(config.url, config.key, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-  const { data, error } = await supabase.from("site_settings").select("key, value");
-  if (error || !data) return DEFAULT_SETTINGS;
-  return readSettings(data);
+  try {
+    const rows = await querySettings();
+    if (!rows || rows.length === 0) return DEFAULT_SETTINGS;
+    return readSettings(rows);
+  } catch (error) {
+    console.error("Failed to load site settings:", error);
+    return DEFAULT_SETTINGS;
+  }
 });

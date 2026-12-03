@@ -4,6 +4,7 @@ const nextConfig: NextConfig = {
   output: "standalone",
   cacheComponents: true,
   partialPrefetching: true,
+  allowedDevOrigins: ["*.asia-southeast1.run.app", "*.run.app"],
   env: {
     // Baked in at build time so /api/version can report it.
     BUILT_AT: new Date().toISOString(),

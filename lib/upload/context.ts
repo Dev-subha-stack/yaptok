@@ -1,21 +1,21 @@
 import "server-only";
-import { getCurrentUser } from "@/lib/auth";
 import { flagOn } from "@/lib/flags";
 import { getSettings } from "@/lib/site/settings";
-import { createClient } from "@/lib/supabase/server";
+import { createLocalUploadStorage } from "@/lib/storage/local";
+import { getAuthFromRequest } from "@/src/lib/auth-server.ts";
 import { createUploadDb } from "./db";
 import { readR2Config } from "./env";
 import type { HandlerResult, UploadContext } from "./handlers";
 import { createR2Client, createR2Storage } from "./r2";
 
-/** The real R2 storage, Supabase and session for the upload routes. */
-export async function uploadContext(): Promise<UploadContext> {
+/** The R2 or built-in local storage, Cloud SQL and session for the upload routes. */
+export async function uploadContext(request?: Request): Promise<UploadContext> {
   const r2 = readR2Config();
-  const supabase = await createClient();
+  const user = await getAuthFromRequest(request);
   return {
-    storage: r2 ? createR2Storage(createR2Client(r2), r2.bucket) : null,
-    db: supabase ? createUploadDb(supabase) : null,
-    userId: async () => (await getCurrentUser())?.id ?? null,
+    storage: r2 ? createR2Storage(createR2Client(r2), r2.bucket) : createLocalUploadStorage(),
+    db: createUploadDb(user?.id ?? null),
+    userId: async () => user?.id ?? null,
     flagOn: (userId) => flagOn("upload", userId),
     limits: async () => {
       const s = await getSettings();
@@ -30,6 +30,6 @@ export async function runUploadRoute(
   handler: (body: unknown, ctx: UploadContext) => Promise<HandlerResult>,
 ): Promise<Response> {
   const body = await request.json().catch(() => null);
-  const result = await handler(body, await uploadContext());
+  const result = await handler(body, await uploadContext(request));
   return Response.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });
 }

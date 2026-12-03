@@ -18,9 +18,9 @@ export function FeedTabs({ current }: { current: "foryou" | "following" }) {
       aria-label="Feed"
       data-feed-tabs
       // Fixed over the stage, below the banner line if there is one, clear of the notch.
-      className="pointer-events-none fixed inset-x-0 top-[calc(var(--banner,0px)+env(safe-area-inset-top,0px)+8px)] z-30 flex justify-center desk:left-[220px]"
+      className="pointer-events-none fixed inset-x-0 top-[calc(var(--banner,0px)+env(safe-area-inset-top,0px)+10px)] z-30 flex justify-center desk:left-[240px]"
     >
-      <div className="pointer-events-auto flex gap-1 rounded-full bg-black/25 px-2 backdrop-blur-sm">
+      <div className="pointer-events-auto flex gap-1 rounded-full border border-white/10 bg-black/45 px-2 py-0.5 backdrop-blur-md">
         {tab("/following", "Following", current === "following")}
         {tab("/", "For You", current === "foryou")}
       </div>

@@ -2,8 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { signOut as firebaseSignOut } from "firebase/auth";
 import { accountErrorText } from "@/lib/accounts/validation";
-import { createClient } from "@/lib/supabase/client";
+import { callRpc } from "@/lib/social/client";
+import { useSession } from "@/lib/store/session";
+import { auth } from "@/src/lib/firebase.ts";
+import { setMemoryToken } from "@/src/lib/client-token.ts";
 
 /** Delete account, with a confirmation step: type your username. */
 export function DeleteAccount({
@@ -20,16 +24,17 @@ export function DeleteAccount({
   const [error, setError] = useState<string | null>(null);
 
   async function remove() {
-    const supabase = createClient();
-    if (!supabase) return setError("database not connected");
     setBusy(true);
     setError(null);
-    const { error } = await supabase.rpc("delete_account");
-    if (error) {
+    const res = await callRpc("delete_account");
+    if (!res.ok) {
       setBusy(false);
-      return setError(accountErrorText(error.message));
+      return setError(accountErrorText(res.code));
     }
-    await supabase.auth.signOut();
+    setMemoryToken(null);
+    useSession.getState().setUser(null, false);
+    await firebaseSignOut(auth).catch(() => {});
+    await fetch("/api/auth/session", { method: "DELETE", credentials: "include" }).catch(() => {});
     router.push("/");
     router.refresh();
   }

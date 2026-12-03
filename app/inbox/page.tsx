@@ -1,26 +1,22 @@
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { DbNotConnected } from "@/components/auth/AuthCard";
 import { InboxList } from "@/components/inbox/InboxList";
 import { getCurrentUser } from "@/lib/auth";
 import { flagOn } from "@/lib/flags";
 import { readNotices } from "@/lib/social/inbox";
-import { readSupabaseConfig } from "@/lib/supabase/env";
-import { createClient } from "@/lib/supabase/server";
+import { queryDmUnread, queryInboxPage } from "@/src/db/queries.ts";
 
 export const metadata = { title: "Inbox | YapTok" };
 
 async function Inbox() {
   await connection();
-  if (!readSupabaseConfig()) return <DbNotConnected />;
   const user = await getCurrentUser();
   if (!(await flagOn("inbox", user?.id ?? null))) notFound();
   if (!user) redirect("/login?next=/inbox");
-  const supabase = await createClient();
-  const { data } = supabase ? await supabase.rpc("inbox_page") : { data: null };
+  const data = await queryInboxPage(user.id).catch(() => []);
   const messagesOn = await flagOn("messages", user.id);
-  const unread = messagesOn && supabase ? Number((await supabase.rpc("dm_unread")).data) || 0 : null;
+  const unread = messagesOn ? Number(await queryDmUnread(user.id).catch(() => 0)) || 0 : null;
   return <InboxList notices={readNotices(data)} messagesUnread={unread} />;
 }
 

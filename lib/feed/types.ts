@@ -115,11 +115,18 @@ export function clipSources(
   const slash = clip.hlsKey.lastIndexOf("/");
   const folder = slash > 0 ? clip.hlsKey.slice(0, slash) : `hls/${clip.id}`;
   const file = slash > 0 ? clip.hlsKey.slice(slash + 1) : "master.m3u8";
+  const isHls = file.toLowerCase().endsWith(".m3u8");
   if (mediaBase) {
-    return { src: `${mediaBase}/${folder}/${file}`, poster: clip.thumbnailUrl ?? `${mediaBase}/${folder}/thumb-1.webp` };
+    return {
+      src: `${mediaBase}/${folder}/${file}`,
+      poster: clip.thumbnailUrl ?? (isHls ? `${mediaBase}/${folder}/thumb-1.webp` : null),
+    };
   }
   const base = `/api/media/${clip.id}`;
-  return { src: `${base}/${file}`, poster: clip.thumbnailUrl ?? `${base}/thumb-1.webp` };
+  return {
+    src: `${base}/${file}`,
+    poster: clip.thumbnailUrl ?? (isHls ? `${base}/thumb-1.webp` : null),
+  };
 }
 
 /** The page cursor after these clips, for feed_page(p_before, p_before_id). */

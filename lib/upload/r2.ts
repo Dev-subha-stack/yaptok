@@ -51,6 +51,21 @@ export function createR2Storage(client: S3Client, bucket: string): UploadStorage
       );
     },
 
+    async uploadPart(key, uploadId, partNumber, body, contentLength) {
+      const out = await client.send(
+        new UploadPartCommand({
+          Bucket: bucket,
+          Key: key,
+          UploadId: uploadId,
+          PartNumber: partNumber,
+          Body: body,
+          ContentLength: contentLength,
+        }),
+      );
+      if (!out.ETag) throw new Error("R2 did not return an ETag");
+      return out.ETag;
+    },
+
     async completeMultipart(key, uploadId, parts) {
       await client.send(
         new CompleteMultipartUploadCommand({

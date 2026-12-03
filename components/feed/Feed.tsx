@@ -190,24 +190,24 @@ export function Feed({
       </div>
 
       {/* Previous and next, for a mouse. Hidden on a phone, where you swipe. */}
-      <div className="absolute right-4 top-1/2 z-20 hidden -translate-y-1/2 flex-col gap-3 desk:flex">
+      <div className="absolute right-5 top-1/2 z-20 hidden -translate-y-1/2 flex-col gap-3 desk:flex">
         <button
           type="button"
           aria-label="Previous clip"
           disabled={at === 0}
           onClick={() => step(-1)}
-          className="grid h-12 w-12 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20 disabled:opacity-30"
+          className="juicy-btn grid h-11 w-11 place-items-center rounded-full border border-white/10 bg-white/[0.08] text-white backdrop-blur-md hover:scale-105 hover:bg-white/[0.16] disabled:pointer-events-none disabled:opacity-25"
         >
-          <ChevronUpIcon className="h-6 w-6" />
+          <ChevronUpIcon className="h-5 w-5" />
         </button>
         <button
           type="button"
           aria-label="Next clip"
           disabled={at >= list.length - 1}
           onClick={() => step(1)}
-          className="grid h-12 w-12 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20 disabled:opacity-30"
+          className="juicy-btn grid h-11 w-11 place-items-center rounded-full border border-white/10 bg-white/[0.08] text-white backdrop-blur-md hover:scale-105 hover:bg-white/[0.16] disabled:pointer-events-none disabled:opacity-25"
         >
-          <ChevronDownIcon className="h-6 w-6" />
+          <ChevronDownIcon className="h-5 w-5" />
         </button>
       </div>
     </div>

@@ -1,14 +1,14 @@
 @import "tailwindcss";
 
 /*
- * The YapTok look. Dark is the default (video first); light is switched on by
- * removing the "dark" class from <html>, which the inline script in
- * app/layout.tsx sets before first paint. Brand colors come from lib/brand.ts.
+ * The YapTok look. Dark obsidian is the default (pure black sidebar, obsidian
+ * stage, vibrant coral-orange accent #fc6a39). Brand colors come from lib/brand.ts.
  */
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   --page: #fdfaf7;
+  --sidebar: #ffffff;
   --surface: #ffffff;
   --text: #1c1410;
   --text-2: #5f554e;
@@ -17,17 +17,18 @@
   --brand-strong: #c4522c;
   --link: #b54c29;
   --mark: #fc6a39;
-  --logo-word: #c4522c;
-  --accent: #b45309;
+  --logo-word: #fc6a39;
+  --accent: #fc6a39;
   --divider: #ece5df;
+  --nav-active-border: rgba(28, 20, 16, 0.18);
   --hover: #f5efea;
   --active: #ece5df;
   --icon: #5f554e;
   --input-border: #d6ccc4;
   --input-bg: #ffffff;
   --skeleton: #efe8e2;
-  --menu-shadow: 0 8px 32px rgba(28, 20, 16, 0.14), 0 0 0 1px rgba(28, 20, 16, 0.08);
-  --focus: #c4522c;
+  --menu-shadow: 0 12px 36px rgba(28, 20, 16, 0.16), 0 0 0 1px rgba(28, 20, 16, 0.08);
+  --focus: #fc6a39;
   --error: #c62828;
   --ok: #15803d;
   --warn: #b45309;
@@ -37,36 +38,38 @@
 }
 
 :root.dark {
-  --page: #0f0d0c;
-  --surface: #1a1614;
-  --text: #faf6f3;
-  --text-2: #b8aea8;
-  --text-3: #948a84;
+  --page: #070707;
+  --sidebar: #000000;
+  --surface: #121110;
+  --text: #ffffff;
+  --text-2: #a8a29e;
+  --text-3: #78716c;
   --brand: #fc6a39;
   --brand-strong: #c4522c;
   --link: #fd8a63;
   --mark: #fc6a39;
-  --logo-word: #fd8a63;
-  --accent: #fbbf24;
-  --divider: #2e2723;
-  --hover: #241e1b;
-  --active: #2e2723;
-  --icon: #b8aea8;
-  --input-border: #3d342f;
-  --input-bg: #140f0d;
-  --skeleton: #241e1b;
-  --menu-shadow: 0 8px 32px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
-  --focus: #fd8a63;
+  --logo-word: #fc6a39;
+  --accent: #fc6a39;
+  --divider: rgba(255, 255, 255, 0.12);
+  --nav-active-border: rgba(255, 255, 255, 0.28);
+  --hover: rgba(255, 255, 255, 0.07);
+  --active: rgba(255, 255, 255, 0.12);
+  --input-border: rgba(255, 255, 255, 0.16);
+  --input-bg: #101010;
+  --skeleton: #181615;
+  --menu-shadow: 0 16px 40px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.1);
+  --focus: #fc6a39;
   --error: #ff6b61;
   --ok: #4ade80;
   --warn: #fbbf24;
   --progress: #fc6a39;
-  --progress-track: #2e2723;
+  --progress-track: rgba(255, 255, 255, 0.14);
   color-scheme: dark;
 }
 
 @theme inline {
   --color-page: var(--page);
+  --color-sidebar: var(--sidebar);
   --color-surface: var(--surface);
   --color-text: var(--text);
   --color-text-2: var(--text-2);
@@ -82,7 +85,7 @@
   --color-error: var(--error);
   --color-ok: var(--ok);
   --color-warn: var(--warn);
-  --font-sans: var(--font-roboto), Roboto, Arial, sans-serif;
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
   /* From this width the side rail replaces the phone's bottom bar. */
   --breakpoint-desk: 800px;
 }
@@ -106,6 +109,7 @@
 
   .link {
     color: var(--link);
+    transition: opacity 150ms ease;
   }
 
   .link:hover {
@@ -118,17 +122,18 @@
     width: 100%;
     height: 48px;
     border: 1px solid var(--input-border);
-    border-radius: 10px;
+    border-radius: 12px;
     background: var(--input-bg);
     color: var(--text);
     padding: 0 14px;
     font-size: 16px;
     outline: none;
+    transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
   }
 
   .field:focus {
     border-color: var(--focus);
-    box-shadow: inset 0 0 0 1px var(--focus);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 20%, transparent);
   }
 
   .field:disabled {
@@ -145,7 +150,7 @@
     appearance: auto;
   }
 
-  /* The main action on a page: an orange pill. */
+  /* The main action on a page: an orange pill with tactile spring feedback. */
   .btn-primary {
     display: inline-flex;
     align-items: center;
@@ -154,19 +159,28 @@
     height: 40px;
     padding: 0 20px;
     border-radius: 999px;
-    background: var(--brand-strong);
+    background: var(--brand);
     color: #ffffff;
     font-size: 14px;
-    font-weight: 500;
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1), filter 180ms ease, box-shadow 200ms ease;
   }
 
-  .btn-primary:hover {
+  .btn-primary:hover:not(:disabled) {
     filter: brightness(1.08);
+    box-shadow: 0 6px 20px color-mix(in srgb, var(--brand) 34%, transparent);
+    transform: translateY(-1px);
+  }
+
+  .btn-primary:active:not(:disabled) {
+    transform: scale(0.94);
   }
 
   .btn-primary:disabled {
     opacity: 0.5;
     filter: none;
+    cursor: not-allowed;
   }
 
   /* A quiet second action. */
@@ -182,14 +196,22 @@
     color: var(--text);
     font-size: 14px;
     font-weight: 500;
+    cursor: pointer;
+    transition: transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1), background-color 160ms ease, border-color 160ms ease;
   }
 
-  .btn-ghost:hover {
+  .btn-ghost:hover:not(:disabled) {
     background: var(--hover);
+    border-color: var(--nav-active-border);
+  }
+
+  .btn-ghost:active:not(:disabled) {
+    transform: scale(0.94);
   }
 
   .btn-ghost:disabled {
     opacity: 0.5;
+    cursor: not-allowed;
   }
 
   /* A destructive action (remove, ban). */
@@ -204,14 +226,21 @@
     color: var(--error);
     font-size: 14px;
     font-weight: 500;
+    cursor: pointer;
+    transition: transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1), background-color 160ms ease;
   }
 
-  .btn-danger:hover {
+  .btn-danger:hover:not(:disabled) {
     background: color-mix(in srgb, var(--error) 12%, transparent);
+  }
+
+  .btn-danger:active:not(:disabled) {
+    transform: scale(0.94);
   }
 
   .btn-danger:disabled {
     opacity: 0.5;
+    cursor: not-allowed;
   }
 
   .btn-sm {
@@ -223,7 +252,8 @@
   .card {
     background: var(--surface);
     border: 1px solid var(--divider);
-    border-radius: 14px;
+    border-radius: 16px;
+    transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1), background-color 180ms ease, border-color 180ms ease;
   }
 
   /* A small status label, like "removed" or "test". */
@@ -258,20 +288,20 @@
 
 /*
  * The feed. One clip fills the stage; the stage is the viewport minus the
- * phone's bottom bar. On a desk the clip is a centered 9:16 column.
+ * phone's bottom bar. On a desk the clip is a centered 9:16 rounded card.
  */
 .feed-stage {
   position: relative;
   height: calc(100dvh - var(--bottom-bar, 0px) - var(--banner, 0px));
   overflow: hidden;
-  background: #000;
+  background: var(--page);
   overscroll-behavior: contain;
   touch-action: pan-x;
 }
 
 .feed-track {
   height: 100%;
-  transition: transform 320ms cubic-bezier(0.22, 0.8, 0.3, 1);
+  transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform;
 }
 
@@ -279,15 +309,9 @@
   transition: none;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .feed-track {
-    transition: none;
-  }
-}
-
 /* Text over video stays readable on any clip. */
 .over-video {
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.72);
 }
 
 /* Keyboard focus is always visible; fields keep their own border. */
@@ -334,32 +358,201 @@
   --banner: 36px;
 }
 
-/* The heart that pops where a double tap liked a clip. */
+/* Juicy spring animations (GPU-composited transforms & opacity). */
+@keyframes pop-spring {
+  0% {
+    transform: scale(0.7);
+  }
+  45% {
+    transform: scale(1.26);
+  }
+  75% {
+    transform: scale(0.92);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
 @keyframes heart-burst {
   0% {
     opacity: 0;
-    transform: translate(-50%, -50%) scale(0.4) rotate(-12deg);
+    transform: translate(-50%, -50%) scale(0.25) rotate(var(--burst-tilt, -10deg));
   }
-  25% {
+  22% {
     opacity: 1;
-    transform: translate(-50%, -50%) scale(1.15) rotate(-6deg);
+    transform: translate(-50%, -54%) scale(1.22) rotate(var(--burst-tilt, -10deg));
   }
-  70% {
+  55% {
     opacity: 1;
-    transform: translate(-50%, -58%) scale(1) rotate(-6deg);
+    transform: translate(-50%, -62%) scale(0.96) rotate(var(--burst-tilt, -10deg));
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, -80%) scale(0.9) rotate(-6deg);
+    transform: translate(-50%, -92%) scale(1.12) rotate(var(--burst-tilt, -10deg));
+  }
+}
+
+@keyframes burst-ring {
+  0% {
+    opacity: 0.75;
+    transform: translate(-50%, -50%) scale(0.35);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.85);
+  }
+}
+
+@keyframes sheet-up {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 32px, 0) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes backdrop-in {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes menu-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.86) translate3d(0, 10px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes toast-pop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.9);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(0, -3px, 0) scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes fade-up {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes float-soft {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0);
+  }
+}
+
+@keyframes shimmer-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(200%);
   }
 }
 
 .heart-burst {
-  animation: heart-burst 700ms ease-out forwards;
+  animation: heart-burst 760ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.burst-ring {
+  animation: burst-ring 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.anim-pop {
+  animation: pop-spring 420ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.anim-sheet {
+  animation: sheet-up 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.anim-backdrop {
+  animation: backdrop-in 200ms ease-out;
+}
+
+.anim-menu {
+  transform-origin: bottom right;
+  animation: menu-pop 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.anim-toast {
+  animation: toast-pop 340ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.anim-fade-up {
+  animation: fade-up 340ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.anim-float {
+  animation: float-soft 3.2s ease-in-out infinite;
+}
+
+.anim-sheen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+  animation: shimmer-sweep 1.4s ease-in-out infinite;
+}
+
+.juicy-btn {
+  transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1), background-color 180ms ease, border-color 180ms ease, color 180ms ease, box-shadow 220ms ease;
+}
+
+.juicy-btn:active {
+  transform: scale(0.86);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .heart-burst {
-    animation-duration: 1ms;
+  .feed-track,
+  .btn-primary,
+  .btn-ghost,
+  .btn-danger,
+  .card,
+  .juicy-btn {
+    transition: none;
+  }
+
+  .heart-burst,
+  .burst-ring,
+  .anim-pop,
+  .anim-sheet,
+  .anim-backdrop,
+  .anim-menu,
+  .anim-toast,
+  .anim-fade-up,
+  .anim-float,
+  .anim-sheen::after {
+    animation: none;
   }
 }

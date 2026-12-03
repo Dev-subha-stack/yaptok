@@ -30,6 +30,7 @@ type SessionState = SessionValues & {
   /** True once the server has handed its values over for this page load. */
   loaded: boolean;
   setSession: (s: SessionValues) => void;
+  setUser: (user: SessionUser | null, admin?: boolean) => void;
 };
 
 export const useSession = create<SessionState>((set) => ({
@@ -41,6 +42,12 @@ export const useSession = create<SessionState>((set) => ({
   settings: DEFAULT_SETTINGS,
   mediaBase: null,
   setSession: (s) => set({ ...s, loaded: true }),
+  setUser: (user, admin) =>
+    set((prev) => ({
+      user,
+      admin: typeof admin === "boolean" ? admin : user ? prev.admin : false,
+      loaded: true,
+    })),
 }));
 
 /** Client side flag check. Use flagOn() from lib/flags.ts on the server. */

@@ -15,8 +15,7 @@ export async function HomeFeed({ first, source = "feed_page" }: { first?: string
   if (state.kind === "no-db") {
     return (
       <FeedNotice state="no-db" title="database not connected">
-        YapTok needs a Supabase project to show clips. Add its address and publishable key to <code>.env.local</code> (see{" "}
-        <code>.env.example</code>) and restart.
+        YapTok needs a PostgreSQL database connection in <code>.env.local</code> (see <code>.env.example</code>) to show clips.
       </FeedNotice>
     );
   }

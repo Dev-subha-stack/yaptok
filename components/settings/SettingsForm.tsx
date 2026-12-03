@@ -8,7 +8,7 @@ import {
   accountErrorText,
   normalizeUsername,
 } from "@/lib/accounts/validation";
-import { createClient } from "@/lib/supabase/client";
+import { callRpc } from "@/lib/social/client";
 import { Avatar } from "../Avatar";
 import { FormError, TextField } from "../auth/fields";
 import { useUsernameCheck, usernameNote } from "../auth/useUsernameCheck";
@@ -35,7 +35,6 @@ function Section({ title, description, children }: { title: string; description?
   );
 }
 
-/** The settings form. With `disabled` it renders as a preview (database not connected). */
 export function SettingsForm({ profile, disabled }: { profile: SettingsProfile; disabled?: boolean }) {
   const router = useRouter();
   const [displayName, setDisplayName] = useState(profile.displayName);
@@ -59,22 +58,16 @@ export function SettingsForm({ profile, disabled }: { profile: SettingsProfile; 
     if (status.state === "invalid" || status.state === "taken") return setError(note.error!);
     if (displayName.trim().length > DISPLAY_NAME_MAX) return setError(`Use at most ${DISPLAY_NAME_MAX} characters for your name.`);
     if (bio.length > BIO_MAX) return setError(`Use at most ${BIO_MAX} characters for your bio.`);
-    const supabase = createClient();
-    if (!supabase) return setError("database not connected");
 
     setBusy(true);
-    const { error } = await supabase
-      .from("profiles")
-      .update({
-        display_name: displayName.trim(),
-        username: normalizeUsername(username),
-        bio: bio.trim(),
-      })
-      .eq("id", profile.id);
+    const res = await callRpc("update_profile", {
+      display_name: displayName.trim(),
+      username: normalizeUsername(username),
+      bio: bio.trim(),
+    });
     setBusy(false);
-    if (error) {
-      // 23505 is a unique violation: someone took the name in the meantime.
-      return setError(error.code === "23505" ? accountErrorText("username_taken") : accountErrorText(error.message));
+    if (!res.ok) {
+      return setError(accountErrorText(res.code));
     }
     setSaved(true);
     router.refresh();
