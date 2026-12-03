@@ -15,6 +15,7 @@ export type ClipStatus = "uploading" | "uploaded" | "processing" | "ready" | "fa
 export type Clip = {
   id: string;
   caption: string;
+  emojiMap?: Record<string, string>;
   hashtags: string[];
   visibility: "public" | "private";
   status: ClipStatus;
@@ -63,15 +64,27 @@ export function readAuthor(value: unknown): ClipAuthor | null {
   };
 }
 
+function readEmojiMap(v: unknown): Record<string, string> {
+  const r = rec(v);
+  if (!r) return {};
+  const out: Record<string, string> = {};
+  for (const [k, val] of Object.entries(r)) {
+    if (typeof val === "string" && val) out[k] = val;
+  }
+  return out;
+}
+
 /** One row of feed_page(), video_by_id() or profile_page(), or null when it is not a clip. */
 export function readClip(value: unknown): Clip | null {
   const r = rec(value);
   if (!r || !UUID.test(str(r.id))) return null;
   const author = readAuthor(r.author);
   if (!author) return null;
+  const emojiMap = readEmojiMap(r.emoji_map);
   return {
     id: str(r.id).toLowerCase(),
     caption: str(r.caption),
+    ...(Object.keys(emojiMap).length > 0 ? { emojiMap } : {}),
     hashtags: Array.isArray(r.hashtags) ? r.hashtags.filter((t): t is string => typeof t === "string") : [],
     visibility: r.visibility === "private" ? "private" : "public",
     status: STATUSES.includes(str(r.status)) ? (str(r.status) as ClipStatus) : "failed",
@@ -127,6 +140,11 @@ export function clipSources(
     src: `${base}/${file}`,
     poster: clip.thumbnailUrl ?? (isHls ? `${base}/thumb-1.webp` : null),
   };
+}
+
+export function clipDownloadUrl(clip: Pick<Clip, "id" | "status" | "hlsKey">): string | null {
+  if (clip.status !== "ready" || !clip.hlsKey) return null;
+  return `/api/videos/${clip.id}/download`;
 }
 
 /** The page cursor after these clips, for feed_page(p_before, p_before_id). */

@@ -160,10 +160,10 @@ test("scrub: a point on the bar is a time in the clip, never outside it", () => 
   assert.equal(scrubTime(200, 100, 200, NaN), 0);
 });
 
-test("sound: only a remembered 'on' starts with sound", () => {
+test("sound: starts unmuted unless explicitly remembered 'off'", () => {
   assert.equal(readMutedPref("on"), false);
   assert.equal(readMutedPref("off"), true);
-  assert.equal(readMutedPref(null), true);
+  assert.equal(readMutedPref(null), false);
 });
 
 import { cleanQuery, cleanTag, readCreators, readDiscover, readSearch, readTagPage, readTags } from "../lib/discover/types.ts";
@@ -218,7 +218,20 @@ test("messages: read, previewed and merged without repeats", () => {
   assert.equal(readThreads([{ with: person, last: m(3, "yo"), unread: "2" }, { with: null, last: m(4, "x") }])[0].unread, 2);
   assert.equal(readThread({ with: person, messages: [m(1, "a"), "junk", m(2, "b")] }).messages.length, 2);
   assert.equal(readThread({ messages: [] }), null);
-  const have = [readMessage(m(1, "a")), { ...readMessage(m(-5, "new one", true)), pending: true }];
-  const merged = mergeMessages(have, [readMessage(m(1, "a")), readMessage(m(2, "new one", true))]);
-  assert.deepEqual(merged.map((x) => x.id), [1, 2], "the pending copy goes once the saved one arrives");
+
+  const rich = readMessage(
+    m(5, "edited text", true, {
+      edited_at: "2026-11-12T10:05:00Z",
+      reply_to: { id: 1, deleted: false, body: "a", sender_username: "mira", mine: false },
+      reactions: [{ emoji: "🔥", image_url: null, count: 2, mine: true }],
+    }),
+  );
+  assert.equal(rich.editedAt, "2026-11-12T10:05:00Z");
+  assert.equal(rich.replyTo.id, 1);
+  assert.equal(rich.reactions[0].emoji, "🔥");
+
+  const have = [readMessage(m(1, "a")), readMessage(m(99, "deleted")), { ...readMessage(m(-5, "new one", true)), pending: true }];
+  const merged = mergeMessages(have, [readMessage(m(1, "a edited", false, { edited_at: "2026-11-12T10:02:00Z" })), readMessage(m(2, "new one", true))]);
+  assert.deepEqual(merged.map((x) => x.id), [1, 2], "the pending copy goes once the saved one arrives and server edits/deletes sync");
+  assert.equal(merged[0].body, "a edited");
 });

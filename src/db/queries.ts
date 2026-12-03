@@ -5,10 +5,12 @@ import {
   admins,
   commentLikes,
   comments,
+  customEmojis,
   encodeJobs,
   featureFlags,
   follows,
   likes,
+  messageReactions,
   messages,
   notifications,
   profiles,
@@ -22,6 +24,9 @@ import {
 } from "./schema.ts";
 import { birthdateProblem, normalizeUsername, usernameProblem } from "@/lib/accounts/validation";
 import { evaluateFlag, isFlagMode, type Flag } from "@/lib/flags-core";
+import { extractShortcodes, extractShortcodesMany, isAllowedGifUrl, type EmojiDictionary } from "@/lib/rich/tokens";
+import { deleteDbMediaKeys } from "@/lib/storage/db-media";
+import { readR2Config } from "@/lib/upload/env";
 import { cleanHashtags, VIDEO_TYPES } from "@/lib/upload/rules";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -68,6 +73,62 @@ async function requireActiveProfile(userId: string | null) {
   return p;
 }
 
+async function resolveCustomEmojisMap(texts: (string | null | undefined)[]): Promise<EmojiDictionary> {
+  const codes = extractShortcodesMany(texts);
+  if (codes.length === 0) return {};
+  const rows = await db
+    .select({ shortcode: customEmojis.shortcode, imageUrl: customEmojis.imageUrl })
+    .from(customEmojis)
+    .where(inArray(customEmojis.shortcode, codes));
+  const map: EmojiDictionary = {};
+  for (const r of rows) map[r.shortcode] = r.imageUrl;
+  return map;
+}
+
+function pickEmojisForText(text: string | null | undefined, all: EmojiDictionary): EmojiDictionary {
+  if (!text) return {};
+  const codes = extractShortcodes(text);
+  if (codes.length === 0) return {};
+  const sub: EmojiDictionary = {};
+  for (const c of codes) {
+    if (all[c]) sub[c] = all[c];
+  }
+  return sub;
+}
+
+async function sanitizeAuthorizedEmojis(authorId: string, text: string): Promise<string> {
+  const codes = extractShortcodes(text);
+  if (codes.length === 0) return text;
+  const rows = await db
+    .select({ shortcode: customEmojis.shortcode, creatorId: customEmojis.creatorId })
+    .from(customEmojis)
+    .where(inArray(customEmojis.shortcode, codes));
+  if (rows.length === 0) return text;
+
+  const creatorIds = [...new Set(rows.map((r) => r.creatorId).filter((id) => id !== authorId))];
+  const followedSet = new Set<string>();
+  if (creatorIds.length > 0) {
+    const fRows = await db
+      .select({ followeeId: follows.followeeId })
+      .from(follows)
+      .where(and(eq(follows.followerId, authorId), inArray(follows.followeeId, creatorIds)));
+    for (const f of fRows) followedSet.add(f.followeeId);
+  }
+
+  const allowed = new Set<string>();
+  for (const r of rows) {
+    if (r.creatorId === authorId || followedSet.has(r.creatorId)) {
+      allowed.add(r.shortcode);
+    }
+  }
+  const known = new Set(rows.map((r) => r.shortcode));
+  return text.replace(/:([a-z0-9_]{2,24}):/g, (full, code: string) => {
+    const lower = code.toLowerCase();
+    if (!known.has(lower) || allowed.has(lower)) return full;
+    return code;
+  });
+}
+
 async function buildVideoCards(
   videoRows: (typeof videos.$inferSelect)[],
   viewerId: string | null,
@@ -76,7 +137,7 @@ async function buildVideoCards(
   const ownerIds = [...new Set(videoRows.map((v) => v.ownerId))];
   const videoIds = videoRows.map((v) => v.id);
 
-  const [ownerRows, likeRows, saveRows, followRows] = await Promise.all([
+  const [ownerRows, likeRows, saveRows, followRows, emojiAll] = await Promise.all([
     db.select().from(profiles).where(inArray(profiles.id, ownerIds)),
     viewerId
       ? db
@@ -96,6 +157,7 @@ async function buildVideoCards(
           .from(follows)
           .where(and(eq(follows.followerId, viewerId), inArray(follows.followeeId, ownerIds)))
       : Promise.resolve([]),
+    resolveCustomEmojisMap(videoRows.map((v) => v.caption)),
   ]);
 
   const ownerMap = new Map(ownerRows.map((o) => [o.id, o]));
@@ -110,6 +172,7 @@ async function buildVideoCards(
       {
         id: v.id,
         caption: v.caption,
+        emoji_map: pickEmojisForText(v.caption, emojiAll),
         hashtags: v.hashtags ?? [],
         visibility: v.visibility,
         status: v.status,
@@ -293,11 +356,15 @@ export async function queryProfilePage(viewerId: string | null, rawUsername: str
       .orderBy(desc(videos.createdAt))
       .limit(60);
 
-    const cards = await buildVideoCards(videoRows, viewerId);
+    const [cards, bioEmojis] = await Promise.all([
+      buildVideoCards(videoRows, viewerId),
+      resolveCustomEmojisMap([p.bio]),
+    ]);
     return {
       profile: {
         ...toAuthorRow(p),
         bio: p.bio,
+        bio_emojis: bioEmojis,
         banned: Boolean(p.bannedAt),
         follower_count: p.followerCount,
         following_count: p.followingCount,
@@ -565,12 +632,17 @@ export async function queryVideoComments(viewerId: string | null, videoId: strin
       for (const l of liked) likedSet.add(l.commentId);
     }
 
-    const [videoRow] = await db.select({ ownerId: videos.ownerId }).from(videos).where(eq(videos.id, videoId)).limit(1);
+    const [videoRow, emojiAll] = await Promise.all([
+      db.select({ ownerId: videos.ownerId }).from(videos).where(eq(videos.id, videoId)).limit(1).then((r) => r[0]),
+      resolveCustomEmojisMap(rows.map((r) => r.comment.body)),
+    ]);
 
     return rows.map((r) => ({
       id: r.comment.id,
       parent_id: r.comment.parentId,
       body: r.comment.body,
+      gif_url: r.comment.gifUrl ?? null,
+      emoji_map: pickEmojisForText(r.comment.body, emojiAll),
       created_at: iso(r.comment.createdAt),
       like_count: r.comment.likeCount,
       reply_count: r.comment.replyCount,
@@ -609,11 +681,14 @@ export async function queryCommentReplies(viewerId: string | null, commentId: st
         .where(and(eq(commentLikes.userId, viewerId), inArray(commentLikes.commentId, ids)));
       for (const l of liked) likedSet.add(l.commentId);
     }
+    const emojiAll = await resolveCustomEmojisMap(rows.map((r) => r.comment.body));
 
     return rows.map((r) => ({
       id: r.comment.id,
       parent_id: r.comment.parentId,
       body: r.comment.body,
+      gif_url: r.comment.gifUrl ?? null,
+      emoji_map: pickEmojisForText(r.comment.body, emojiAll),
       created_at: iso(r.comment.createdAt),
       like_count: r.comment.likeCount,
       reply_count: r.comment.replyCount,
@@ -631,14 +706,16 @@ export async function addComment(
   videoId: string,
   body: string,
   parentId?: string | null,
+  gifUrl?: string | null,
 ) {
   try {
     const me = await requireActiveProfile(viewerId);
     if (!(await isFlagEnabled("comments", me.id))) throw new RpcError("comments_off");
     const enabled = await getSettingValue<boolean>("comments_enabled", true);
     if (!enabled) throw new RpcError("comments_off");
-    const clean = body.trim();
-    if (!clean || clean.length > 500) throw new RpcError("comment_invalid");
+    const validGif = gifUrl && isAllowedGifUrl(gifUrl) ? gifUrl.trim() : null;
+    const rawClean = body.trim();
+    if ((!rawClean && !validGif) || rawClean.length > 500) throw new RpcError("comment_invalid");
     if (!UUID_RE.test(videoId)) throw new RpcError("not_found");
 
     const [videoRow] = await db.select().from(videos).where(eq(videos.id, videoId)).limit(1);
@@ -649,6 +726,9 @@ export async function addComment(
       if (!UUID_RE.test(parentId)) throw new RpcError("not_found");
     }
 
+    const clean = await sanitizeAuthorizedEmojis(me.id, rawClean);
+    const emojiMap = await resolveCustomEmojisMap([clean]);
+
     const inserted = await db.transaction(async (tx) => {
       const [created] = await tx
         .insert(comments)
@@ -657,6 +737,7 @@ export async function addComment(
           authorId: me.id,
           parentId: parentId ?? null,
           body: clean,
+          gifUrl: validGif,
         })
         .returning();
 
@@ -702,6 +783,8 @@ export async function addComment(
       id: inserted.id,
       parent_id: inserted.parentId,
       body: inserted.body,
+      gif_url: inserted.gifUrl ?? null,
+      emoji_map: emojiMap,
       created_at: iso(inserted.createdAt),
       like_count: inserted.likeCount,
       reply_count: inserted.replyCount,
@@ -1119,13 +1202,59 @@ export async function markInboxRead(viewerId: string | null) {
   }
 }
 
+function dmVideoMediaUrl(v: typeof videos.$inferSelect): string | null {
+  const key = v.hlsKey || v.sourceKey;
+  if (!key) return null;
+  const slash = key.lastIndexOf("/");
+  const file = slash > 0 ? key.slice(slash + 1) : "master.m3u8";
+  if (file.toLowerCase().endsWith(".m3u8")) return null;
+  return `/api/media/${v.id}/${file}`;
+}
+
+async function queryMessageReactionsMap(viewerId: string, msgIds: number[]) {
+  const result = new Map<number, { emoji: string; image_url: string | null; count: number; mine: boolean }[]>();
+  if (msgIds.length === 0) return result;
+  const rRows = await db
+    .select()
+    .from(messageReactions)
+    .where(inArray(messageReactions.messageId, msgIds))
+    .orderBy(asc(messageReactions.createdAt));
+
+  if (rRows.length === 0) return result;
+  const emojiDict = await resolveCustomEmojisMap(rRows.map((r) => r.emoji));
+  const byMsg = new Map<number, Map<string, { emoji: string; image_url: string | null; count: number; mine: boolean }>>();
+
+  for (const r of rRows) {
+    let msgMap = byMsg.get(r.messageId);
+    if (!msgMap) {
+      msgMap = new Map();
+      byMsg.set(r.messageId, msgMap);
+    }
+    const existing = msgMap.get(r.emoji);
+    const mine = r.userId === viewerId;
+    if (existing) {
+      existing.count += 1;
+      if (mine) existing.mine = true;
+    } else {
+      const codeMatch = /^:([a-z0-9_]{2,24}):$/.exec(r.emoji);
+      const imageUrl = codeMatch ? (emojiDict[codeMatch[1]] ?? null) : null;
+      msgMap.set(r.emoji, { emoji: r.emoji, image_url: imageUrl, count: 1, mine });
+    }
+  }
+
+  for (const [msgId, msgMap] of byMsg.entries()) {
+    result.set(msgId, [...msgMap.values()].sort((a, b) => b.count - a.count));
+  }
+  return result;
+}
+
 export async function queryDmUnread(viewerId: string | null) {
   try {
     if (!viewerId) return 0;
     const rows = await db
       .select({ id: messages.id })
       .from(messages)
-      .where(and(eq(messages.receiverId, viewerId), isNull(messages.readAt)));
+      .where(and(eq(messages.receiverId, viewerId), isNull(messages.readAt), isNull(messages.deletedAt)));
     return rows.length;
   } catch (error) {
     return wrapDbError(error);
@@ -1139,7 +1268,7 @@ export async function queryDmThreads(viewerId: string | null, limit = 40) {
       .select({ msg: messages, video: videos })
       .from(messages)
       .leftJoin(videos, eq(messages.videoId, videos.id))
-      .where(or(eq(messages.senderId, viewerId), eq(messages.receiverId, viewerId)))
+      .where(and(isNull(messages.deletedAt), or(eq(messages.senderId, viewerId), eq(messages.receiverId, viewerId))))
       .orderBy(desc(messages.createdAt), desc(messages.id))
       .limit(200);
 
@@ -1170,28 +1299,35 @@ export async function queryDmThreads(viewerId: string | null, limit = 40) {
     const videoOwners = videoOwnerIds.length
       ? await db.select().from(profiles).where(inArray(profiles.id, videoOwnerIds))
       : [];
-    const ownerNameMap = new Map(videoOwners.map((p) => [p.id, p.username]));
+    const ownerMap = new Map(videoOwners.map((p) => [p.id, p]));
 
     return limitedIds.flatMap((pid) => {
       const person = profileMap.get(pid);
       const info = byPartner.get(pid);
       if (!person || !info) return [];
       const m = info.last.msg;
-      const v = info.last.video;
+      const v = info.last.video && !info.last.video.removedAt ? info.last.video : null;
+      const owner = v ? ownerMap.get(v.ownerId) : undefined;
       return [
         {
           with: { ...toAuthorRow(person), follower_count: person.followerCount, video_count: person.videoCount },
           last: {
             id: m.id,
             body: m.body,
+            gif_url: m.gifUrl ?? null,
             created_at: iso(m.createdAt),
+            edited_at: iso(m.editedAt),
             mine: m.senderId === viewerId,
             video: v
               ? {
                   id: v.id,
                   caption: v.caption,
                   thumbnail_url: v.thumbnailUrl,
-                  username: ownerNameMap.get(v.ownerId) ?? "",
+                  media_url: dmVideoMediaUrl(v),
+                  username: owner?.username ?? "",
+                  display_name: (owner?.displayName || owner?.username) ?? "",
+                  avatar_url: owner?.avatarUrl ?? null,
+                  verified: owner?.verified ?? false,
                 }
               : null,
             had_video: m.hadVideo,
@@ -1219,44 +1355,118 @@ export async function queryDmThread(viewerId: string | null, rawUsername: string
     await db
       .update(messages)
       .set({ readAt: new Date() })
-      .where(and(eq(messages.senderId, person.id), eq(messages.receiverId, viewerId), isNull(messages.readAt)));
+      .where(
+        and(
+          eq(messages.senderId, person.id),
+          eq(messages.receiverId, viewerId),
+          isNull(messages.readAt),
+          isNull(messages.deletedAt),
+        ),
+      );
 
-    const rows = await db
+    const rowsDesc = await db
       .select({ msg: messages, video: videos })
       .from(messages)
       .leftJoin(videos, eq(messages.videoId, videos.id))
       .where(
-        or(
-          and(eq(messages.senderId, viewerId), eq(messages.receiverId, person.id)),
-          and(eq(messages.senderId, person.id), eq(messages.receiverId, viewerId)),
+        and(
+          isNull(messages.deletedAt),
+          or(
+            and(eq(messages.senderId, viewerId), eq(messages.receiverId, person.id)),
+            and(eq(messages.senderId, person.id), eq(messages.receiverId, viewerId)),
+          ),
         ),
       )
-      .orderBy(asc(messages.createdAt), asc(messages.id))
+      .orderBy(desc(messages.createdAt), desc(messages.id))
       .limit(100);
+    const rows = rowsDesc.reverse();
 
+    const msgIds = rows.map((r) => r.msg.id);
+    const replyIds = [...new Set(rows.map((r) => r.msg.replyToId).filter((x): x is number => typeof x === "number" && x > 0))];
     const videoOwnerIds = [...new Set(rows.map((r) => r.video?.ownerId).filter((x): x is string => Boolean(x)))];
-    const videoOwners = videoOwnerIds.length
-      ? await db.select().from(profiles).where(inArray(profiles.id, videoOwnerIds))
-      : [];
-    const ownerNameMap = new Map(videoOwners.map((p) => [p.id, p.username]));
+
+    const [videoOwners, replyRows, reactionsMap, meRows] = await Promise.all([
+      videoOwnerIds.length ? db.select().from(profiles).where(inArray(profiles.id, videoOwnerIds)) : Promise.resolve([]),
+      replyIds.length
+        ? db
+            .select()
+            .from(messages)
+            .where(
+              and(
+                inArray(messages.id, replyIds),
+                or(
+                  and(eq(messages.senderId, viewerId), eq(messages.receiverId, person.id)),
+                  and(eq(messages.senderId, person.id), eq(messages.receiverId, viewerId)),
+                ),
+              ),
+            )
+        : Promise.resolve([]),
+      queryMessageReactionsMap(viewerId, msgIds),
+      db.select({ username: profiles.username }).from(profiles).where(eq(profiles.id, viewerId)).limit(1),
+    ]);
+
+    const myUsername = meRows[0]?.username ?? "";
+    const emojiAll = await resolveCustomEmojisMap([
+      ...rows.map((r) => r.msg.body),
+      ...replyRows.map((p) => (p.deletedAt ? "" : p.body)),
+    ]);
+    const ownerMap = new Map(videoOwners.map((p) => [p.id, p]));
+    const replyMap = new Map(replyRows.map((p) => [p.id, p]));
 
     return {
       with: { ...toAuthorRow(person), follower_count: person.followerCount, video_count: person.videoCount },
-      messages: rows.map((r) => ({
-        id: r.msg.id,
-        body: r.msg.body,
-        created_at: iso(r.msg.createdAt),
-        mine: r.msg.senderId === viewerId,
-        video: r.video
-          ? {
-              id: r.video.id,
-              caption: r.video.caption,
-              thumbnail_url: r.video.thumbnailUrl,
-              username: ownerNameMap.get(r.video.ownerId) ?? "",
-            }
-          : null,
-        had_video: r.msg.hadVideo,
-      })),
+      messages: rows.map((r) => {
+        const v = r.video && !r.video.removedAt ? r.video : null;
+        const owner = v ? ownerMap.get(v.ownerId) : undefined;
+        const parent = r.msg.replyToId ? replyMap.get(r.msg.replyToId) : undefined;
+        const replyTo = parent
+          ? parent.deletedAt
+            ? {
+                id: parent.id,
+                deleted: true,
+                body: "",
+                gif_url: null,
+                had_video: false,
+                sender_username: parent.senderId === viewerId ? myUsername : person.username,
+                mine: parent.senderId === viewerId,
+              }
+            : {
+                id: parent.id,
+                deleted: false,
+                body: parent.body,
+                emoji_map: pickEmojisForText(parent.body, emojiAll),
+                gif_url: parent.gifUrl ?? null,
+                had_video: parent.hadVideo || Boolean(parent.videoId),
+                sender_username: parent.senderId === viewerId ? myUsername : person.username,
+                mine: parent.senderId === viewerId,
+              }
+          : null;
+
+        return {
+          id: r.msg.id,
+          body: r.msg.body,
+          gif_url: r.msg.gifUrl ?? null,
+          emoji_map: pickEmojisForText(r.msg.body, emojiAll),
+          created_at: iso(r.msg.createdAt),
+          edited_at: iso(r.msg.editedAt),
+          mine: r.msg.senderId === viewerId,
+          video: v
+            ? {
+                id: v.id,
+                caption: v.caption,
+                thumbnail_url: v.thumbnailUrl,
+                media_url: dmVideoMediaUrl(v),
+                username: owner?.username ?? "",
+                display_name: (owner?.displayName || owner?.username) ?? "",
+                avatar_url: owner?.avatarUrl ?? null,
+                verified: owner?.verified ?? false,
+              }
+            : null,
+          had_video: r.msg.hadVideo,
+          reply_to: replyTo,
+          reactions: reactionsMap.get(r.msg.id) ?? [],
+        };
+      }),
     };
   } catch (error) {
     return wrapDbError(error);
@@ -1268,14 +1478,17 @@ export async function sendMessage(
   toId: string,
   body: string,
   videoId?: string | null,
+  gifUrl?: string | null,
+  replyToId?: number | null,
 ) {
   try {
     const me = await requireActiveProfile(viewerId);
     if (!(await isFlagEnabled("messages", me.id))) throw new RpcError("messages_off");
     if (!UUID_RE.test(toId)) throw new RpcError("not_found");
     if (toId === me.id) throw new RpcError("self");
-    const clean = body.trim();
-    if ((!clean && !videoId) || clean.length > 1000) throw new RpcError("message_invalid");
+    const validGif = gifUrl && isAllowedGifUrl(gifUrl) ? gifUrl.trim() : null;
+    const rawClean = body.trim();
+    if ((!rawClean && !videoId && !validGif) || rawClean.length > 1000) throw new RpcError("message_invalid");
 
     const [recipient] = await db.select().from(profiles).where(eq(profiles.id, toId)).limit(1);
     if (!recipient || recipient.bannedAt) throw new RpcError("not_found");
@@ -1288,37 +1501,202 @@ export async function sendMessage(
       validVideo = v;
     }
 
+    let validParent: typeof messages.$inferSelect | null = null;
+    if (typeof replyToId === "number" && Number.isInteger(replyToId) && replyToId > 0) {
+      const [parent] = await db
+        .select()
+        .from(messages)
+        .where(
+          and(
+            eq(messages.id, replyToId),
+            isNull(messages.deletedAt),
+            or(
+              and(eq(messages.senderId, me.id), eq(messages.receiverId, toId)),
+              and(eq(messages.senderId, toId), eq(messages.receiverId, me.id)),
+            ),
+          ),
+        )
+        .limit(1);
+      if (!parent) throw new RpcError("not_found");
+      validParent = parent;
+    }
+
+    const clean = await sanitizeAuthorizedEmojis(me.id, rawClean);
+    const emojiAll = await resolveCustomEmojisMap([clean, validParent?.body]);
+
     const [created] = await db
       .insert(messages)
       .values({
         senderId: me.id,
         receiverId: toId,
         body: clean,
+        gifUrl: validGif,
         videoId: validVideo?.id ?? null,
         hadVideo: Boolean(validVideo),
+        replyToId: validParent?.id ?? null,
       })
       .returning();
 
-    let ownerUsername = "";
+    let ownerProfile: typeof profiles.$inferSelect | undefined;
     if (validVideo) {
-      const [vo] = await db.select({ username: profiles.username }).from(profiles).where(eq(profiles.id, validVideo.ownerId)).limit(1);
-      ownerUsername = vo?.username ?? "";
+      const [vo] = await db.select().from(profiles).where(eq(profiles.id, validVideo.ownerId)).limit(1);
+      ownerProfile = vo;
     }
 
     return {
       id: created.id,
       body: created.body,
+      gif_url: created.gifUrl ?? null,
+      emoji_map: pickEmojisForText(created.body, emojiAll),
       created_at: iso(created.createdAt),
+      edited_at: null,
       mine: true,
       video: validVideo
         ? {
             id: validVideo.id,
             caption: validVideo.caption,
             thumbnail_url: validVideo.thumbnailUrl,
-            username: ownerUsername,
+            media_url: dmVideoMediaUrl(validVideo),
+            username: ownerProfile?.username ?? "",
+            display_name: (ownerProfile?.displayName || ownerProfile?.username) ?? "",
+            avatar_url: ownerProfile?.avatarUrl ?? null,
+            verified: ownerProfile?.verified ?? false,
           }
         : null,
       had_video: created.hadVideo,
+      reply_to: validParent
+        ? {
+            id: validParent.id,
+            deleted: false,
+            body: validParent.body,
+            emoji_map: pickEmojisForText(validParent.body, emojiAll),
+            gif_url: validParent.gifUrl ?? null,
+            had_video: validParent.hadVideo || Boolean(validParent.videoId),
+            sender_username: validParent.senderId === me.id ? me.username : recipient.username,
+            mine: validParent.senderId === me.id,
+          }
+        : null,
+      reactions: [],
+    };
+  } catch (error) {
+    return wrapDbError(error);
+  }
+}
+
+export async function editMessage(viewerId: string | null, messageId: number, body: string) {
+  try {
+    const me = await requireActiveProfile(viewerId);
+    if (!(await isFlagEnabled("messages", me.id))) throw new RpcError("messages_off");
+    if (!Number.isInteger(messageId) || messageId <= 0) throw new RpcError("not_found");
+
+    const [existing] = await db.select().from(messages).where(eq(messages.id, messageId)).limit(1);
+    if (!existing || existing.senderId !== me.id || existing.deletedAt) throw new RpcError("not_found");
+
+    const rawClean = body.trim();
+    if (!rawClean || rawClean.length > 1000) throw new RpcError("message_invalid");
+
+    const clean = await sanitizeAuthorizedEmojis(me.id, rawClean);
+    const emojiMap = await resolveCustomEmojisMap([clean]);
+    const now = new Date();
+
+    await db
+      .update(messages)
+      .set({ body: clean, editedAt: now })
+      .where(and(eq(messages.id, messageId), eq(messages.senderId, me.id), isNull(messages.deletedAt)));
+
+    return {
+      id: messageId,
+      body: clean,
+      emoji_map: emojiMap,
+      edited_at: now.toISOString(),
+    };
+  } catch (error) {
+    return wrapDbError(error);
+  }
+}
+
+export async function deleteMessage(viewerId: string | null, messageId: number) {
+  try {
+    const me = await requireActiveProfile(viewerId);
+    if (!(await isFlagEnabled("messages", me.id))) throw new RpcError("messages_off");
+    if (!Number.isInteger(messageId) || messageId <= 0) throw new RpcError("not_found");
+
+    const [existing] = await db.select().from(messages).where(eq(messages.id, messageId)).limit(1);
+    if (!existing || existing.senderId !== me.id || existing.deletedAt) throw new RpcError("not_found");
+
+    await db.transaction(async (tx) => {
+      await tx
+        .update(messages)
+        .set({
+          deletedAt: new Date(),
+          body: "",
+          gifUrl: null,
+          videoId: null,
+          hadVideo: false,
+          readAt: existing.readAt ?? new Date(),
+        })
+        .where(and(eq(messages.id, messageId), eq(messages.senderId, me.id)));
+      await tx.delete(messageReactions).where(eq(messageReactions.messageId, messageId));
+    });
+
+    return { ok: true, id: messageId };
+  } catch (error) {
+    return wrapDbError(error);
+  }
+}
+
+export async function reactMessage(viewerId: string | null, messageId: number, rawEmoji: string) {
+  try {
+    const me = await requireActiveProfile(viewerId);
+    if (!(await isFlagEnabled("messages", me.id))) throw new RpcError("messages_off");
+    if (!Number.isInteger(messageId) || messageId <= 0) throw new RpcError("not_found");
+
+    const [existing] = await db.select().from(messages).where(eq(messages.id, messageId)).limit(1);
+    if (!existing || existing.deletedAt || (existing.senderId !== me.id && existing.receiverId !== me.id)) {
+      throw new RpcError("not_found");
+    }
+
+    const trimmed = rawEmoji.trim();
+    if (!trimmed) throw new RpcError("message_invalid");
+
+    let emoji: string;
+    const customMatch = /^:([a-z0-9_]{2,24}):$/i.exec(trimmed);
+    if (customMatch) {
+      const normalized = `:${customMatch[1].toLowerCase()}:`;
+      const sanitized = await sanitizeAuthorizedEmojis(me.id, normalized);
+      if (sanitized !== normalized) throw new RpcError("message_invalid");
+      emoji = normalized;
+    } else {
+      if (trimmed.length > 16 || /[\s:\u0000-\u001f]/.test(trimmed)) {
+        throw new RpcError("message_invalid");
+      }
+      emoji = trimmed;
+    }
+
+    const [prev] = await db
+      .select()
+      .from(messageReactions)
+      .where(and(eq(messageReactions.messageId, messageId), eq(messageReactions.userId, me.id)))
+      .limit(1);
+
+    if (prev && prev.emoji === emoji) {
+      await db
+        .delete(messageReactions)
+        .where(and(eq(messageReactions.messageId, messageId), eq(messageReactions.userId, me.id)));
+    } else {
+      await db
+        .insert(messageReactions)
+        .values({ messageId, userId: me.id, emoji })
+        .onConflictDoUpdate({
+          target: [messageReactions.messageId, messageReactions.userId],
+          set: { emoji, createdAt: new Date() },
+        });
+    }
+
+    const map = await queryMessageReactionsMap(me.id, [messageId]);
+    return {
+      message_id: messageId,
+      reactions: map.get(messageId) ?? [],
     };
   } catch (error) {
     return wrapDbError(error);
@@ -1390,12 +1768,14 @@ export async function updateProfile(
       .limit(1);
     if (existing.length > 0) throw new RpcError("username_taken");
 
+    const cleanBio = await sanitizeAuthorizedEmojis(me.id, input.bio.trim().slice(0, 300));
+
     await db
       .update(profiles)
       .set({
         displayName: input.displayName.trim().slice(0, 50),
         username: clean,
-        bio: input.bio.trim().slice(0, 300),
+        bio: cleanBio,
       })
       .where(eq(profiles.id, me.id));
 
@@ -1430,6 +1810,9 @@ export async function deleteVideo(userId: string | null, videoId: string) {
           .where(eq(profiles.id, me.id));
       }
     });
+    if (!readR2Config()) {
+      await deleteDbMediaKeys([v.sourceKey, v.hlsKey]);
+    }
     return true;
   } catch (error) {
     return wrapDbError(error);
@@ -1458,11 +1841,13 @@ export async function createUploadRecord(
     const ext = VIDEO_TYPES[clip.mime];
     if (!ext) return { error: "bad_type" };
 
+    const cleanCaption = await sanitizeAuthorizedEmojis(me.id, clip.caption.trim().slice(0, 300));
+
     const [created] = await db
       .insert(videos)
       .values({
         ownerId: me.id,
-        caption: clip.caption.trim().slice(0, 300),
+        caption: cleanCaption,
         hashtags: cleanHashtags(clip.hashtags),
         visibility: clip.visibility,
         status: "uploading",
@@ -1870,6 +2255,82 @@ export async function queryCreatorStudioAnalytics(userId: string, rawDays = 30) 
       daily,
       videos: videoMetrics,
       hashtags,
+    };
+  } catch (error) {
+    return wrapDbError(error);
+  }
+}
+
+export async function queryAvailableEmojis(viewerId: string | null) {
+  try {
+    if (!viewerId) return [];
+    const followRows = await db
+      .select({ followeeId: follows.followeeId })
+      .from(follows)
+      .where(eq(follows.followerId, viewerId));
+    const creatorIds = [viewerId, ...followRows.map((r) => r.followeeId)];
+
+    const rows = await db
+      .select({
+        emoji: customEmojis,
+        creator: profiles,
+      })
+      .from(customEmojis)
+      .innerJoin(profiles, eq(customEmojis.creatorId, profiles.id))
+      .where(and(inArray(customEmojis.creatorId, creatorIds), isNull(profiles.bannedAt)))
+      .orderBy(desc(customEmojis.createdAt))
+      .limit(200);
+
+    return rows
+      .sort((a, b) => {
+        const aMine = a.emoji.creatorId === viewerId ? 0 : 1;
+        const bMine = b.emoji.creatorId === viewerId ? 0 : 1;
+        if (aMine !== bMine) return aMine - bMine;
+        return b.emoji.createdAt.getTime() - a.emoji.createdAt.getTime();
+      })
+      .map((r) => ({
+        id: r.emoji.id,
+        shortcode: r.emoji.shortcode,
+        imageUrl: r.emoji.imageUrl,
+        creatorId: r.creator.id,
+        creatorUsername: r.creator.username,
+        creatorDisplayName: r.creator.displayName || r.creator.username,
+        mine: r.emoji.creatorId === viewerId,
+      }));
+  } catch (error) {
+    return wrapDbError(error);
+  }
+}
+
+export async function queryVideoDownloadInfo(viewerId: string | null, videoId: string) {
+  try {
+    if (!UUID_RE.test(videoId)) return null;
+    const [row] = await db
+      .select({ video: videos, owner: profiles })
+      .from(videos)
+      .innerJoin(profiles, eq(videos.ownerId, profiles.id))
+      .where(eq(videos.id, videoId))
+      .limit(1);
+    if (!row) return null;
+
+    const v = row.video;
+    const owner = row.owner;
+    const isOwner = viewerId !== null && v.ownerId === viewerId;
+    const isAdmin = viewerId
+      ? Boolean((await db.select().from(admins).where(eq(admins.userId, viewerId)).limit(1))[0])
+      : false;
+    if (!isOwner && !isAdmin) {
+      if (v.visibility !== "public" || v.status !== "ready" || v.removedAt || owner.bannedAt) {
+        return null;
+      }
+    }
+    const key = v.sourceKey || v.hlsKey;
+    if (!key) return null;
+    return {
+      id: v.id,
+      key,
+      isOwner,
+      username: owner.username,
     };
   } catch (error) {
     return wrapDbError(error);

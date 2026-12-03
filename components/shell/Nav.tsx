@@ -12,6 +12,7 @@ import {
   DarkThemeIcon,
   HomeIcon,
   LogoMark,
+  MessageIcon,
   SearchIcon,
   SettingsIcon,
   ShieldIcon,
@@ -29,16 +30,24 @@ import { setMemoryToken } from "@/src/lib/client-token.ts";
 
 type Item = { href: string; label: string; icon: ReactNode; active: boolean; key: string; badge?: string | null };
 
-function useUnread(on: boolean, messages: boolean): number {
+function useUnreadCounts(inboxOn: boolean, messagesOn: boolean): { inboxUnread: number; dmUnread: number } {
   const path = usePathname();
-  const unread = useUi((s) => s.unread);
+  const inboxUnread = useUi((s) => s.unread);
+  const dmUnread = useUi((s) => s.dmUnread);
   useEffect(() => {
-    if (!on) return;
-    void Promise.all([callRpc<number>("inbox_unread"), messages ? callRpc<number>("dm_unread") : null]).then(([a, b]) => {
-      useUi.getState().setUnread((a.ok ? Number(a.data) || 0 : 0) + (b?.ok ? Number(b.data) || 0 : 0));
+    if (!inboxOn && !messagesOn) return;
+    void Promise.all([
+      inboxOn ? callRpc<number>("inbox_unread") : null,
+      messagesOn ? callRpc<number>("dm_unread") : null,
+    ]).then(([a, b]) => {
+      if (inboxOn && a) useUi.getState().setUnread(a.ok ? Number(a.data) || 0 : 0);
+      if (messagesOn && b) useUi.getState().setDmUnread(b.ok ? Number(b.data) || 0 : 0);
     });
-  }, [on, messages, path]);
-  return on ? unread : 0;
+  }, [inboxOn, messagesOn, path]);
+  return {
+    inboxUnread: inboxOn ? inboxUnread : 0,
+    dmUnread: messagesOn ? dmUnread : 0,
+  };
 }
 
 function useNavItems(): Item[] {
@@ -46,7 +55,10 @@ function useNavItems(): Item[] {
   const user = useSession((s) => s.user);
   const flags = useSession((s) => s.flags);
   const admin = useSession((s) => s.admin);
-  const unread = useUnread(user !== null && flags.inbox === true, flags.messages === true);
+  const { inboxUnread, dmUnread } = useUnreadCounts(
+    user !== null && flags.inbox === true,
+    user !== null && flags.messages === true,
+  );
   const items: Item[] = [];
   if (flags.feed) {
     items.push({
@@ -90,8 +102,18 @@ function useNavItems(): Item[] {
       href: "/inbox",
       label: "Notifications",
       icon: <BellIcon className="h-[22px] w-[22px]" />,
-      active: path === "/inbox" || path.startsWith("/messages"),
-      badge: unreadBadge(unread),
+      active: path === "/inbox",
+      badge: unreadBadge(inboxUnread),
+    });
+  }
+  if (user && flags.messages) {
+    items.push({
+      key: "messages",
+      href: "/messages",
+      label: "Messages",
+      icon: <MessageIcon className="h-[22px] w-[22px]" />,
+      active: path.startsWith("/messages"),
+      badge: unreadBadge(dmUnread),
     });
   }
   if (user) {
@@ -275,7 +297,7 @@ export function SideRail() {
 }
 
 export function BottomBar() {
-  const items = useNavItems().filter((item) => item.key !== "following" && item.key !== "admin");
+  const items = useNavItems().filter((item) => item.key !== "following" && item.key !== "admin" && item.key !== "studio");
   return (
     <nav
       aria-label="Main"

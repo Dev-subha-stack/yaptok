@@ -2,15 +2,15 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { FlagIcon, ShieldIcon, TrashIcon } from "@/components/icons";
+import { DownloadIcon, FlagIcon, ShieldIcon, TrashIcon } from "@/components/icons";
 import { socialErrorText } from "@/lib/feed/format";
-import type { Clip } from "@/lib/feed/types";
+import { clipDownloadUrl, type Clip } from "@/lib/feed/types";
 import { callRpc, loginUrl } from "@/lib/social/client";
 import { useFeed } from "@/lib/store/feed";
 import { useFlag, useSession } from "@/lib/store/session";
 import { useUi } from "@/lib/store/ui";
 
-/** The "more" button on a clip: report it, delete it if it is yours, open it in the admin panel if you are an admin. */
+/** The "more" action menu on a clip: direct download, report, delete, or admin inspect. */
 export function ClipMenu({ clip, signedIn, children }: { clip: Clip; signedIn: boolean; children: ReactNode }) {
   const router = useRouter();
   const reports = useFlag("reports");
@@ -37,10 +37,9 @@ export function ClipMenu({ clip, signedIn, children }: { clip: Clip; signedIn: b
     };
   }, [open]);
 
+  const downloadUrl = clipDownloadUrl(clip);
   const canReport = reports && !clip.mine;
-  // Keep ClipMenu for delete / admin actions (Report also has a direct rail button).
-  if (!clip.mine && !admin) {
-    if (!canReport) return null;
+  if (!downloadUrl && !clip.mine && !admin && !canReport) {
     return null;
   }
 
@@ -71,6 +70,22 @@ export function ClipMenu({ clip, signedIn, children }: { clip: Clip; signedIn: b
       </button>
       {open && (
         <div role="menu" style={{ boxShadow: "var(--menu-shadow)" }} className="anim-menu absolute bottom-14 right-0 z-40 w-[220px] overflow-hidden rounded-2xl border border-divider bg-surface py-1">
+          {downloadUrl && (
+            <a
+              role="menuitem"
+              href={downloadUrl}
+              download
+              onClick={() => {
+                setOpen(false);
+                useUi.getState().showToast("Downloading clip");
+              }}
+              className={row}
+              data-menu-download
+            >
+              <DownloadIcon className="h-5 w-5 text-icon" />
+              Download video
+            </a>
+          )}
           {canReport && (
             <button
               role="menuitem"

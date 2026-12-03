@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Avatar } from "@/components/Avatar";
-import { FlagIcon, HeartIcon, TrashIcon, VerifiedIcon } from "@/components/icons";
+import { CloseIcon, FlagIcon, HeartIcon, TrashIcon, VerifiedIcon } from "@/components/icons";
+import { EmojiGifPicker, type GifPick } from "@/components/rich/EmojiGifPicker";
+import { RichText } from "@/components/rich/RichText";
 import { compactCount, socialErrorText, timeAgo } from "@/lib/feed/format";
 import { readAuthor, type Clip, type ClipAuthor } from "@/lib/feed/types";
 import { callRpc, loginUrl } from "@/lib/social/client";
@@ -16,6 +18,8 @@ type Comment = {
   id: string;
   parentId: string | null;
   body: string;
+  gifUrl: string | null;
+  emojiMap?: Record<string, string>;
   createdAt: string;
   likeCount: number;
   replyCount: number;
@@ -26,16 +30,28 @@ type Comment = {
 
 export const COMMENT_MAX = 500;
 
+function readEmojiMap(v: unknown): Record<string, string> {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+    if (typeof val === "string" && val) out[k] = val;
+  }
+  return out;
+}
+
 function readComments(value: unknown): Comment[] {
   if (!Array.isArray(value)) return [];
   const out: Comment[] = [];
   for (const row of value as Record<string, unknown>[]) {
     const author = readAuthor(row?.author);
     if (!author || typeof row.id !== "string" || typeof row.body !== "string") continue;
+    const emojiMap = readEmojiMap(row.emoji_map);
     out.push({
       id: row.id,
       parentId: typeof row.parent_id === "string" ? row.parent_id : null,
       body: row.body,
+      gifUrl: typeof row.gif_url === "string" && row.gif_url ? row.gif_url : null,
+      ...(Object.keys(emojiMap).length > 0 ? { emojiMap } : {}),
       createdAt: String(row.created_at ?? ""),
       likeCount: Math.max(0, Number(row.like_count) || 0),
       replyCount: Math.max(0, Number(row.reply_count) || 0),
@@ -51,8 +67,7 @@ function readComments(value: unknown): Comment[] {
  * The comment drawer of one clip: newest first, a box to write one, delete
  * for your own comments (and any comment on your own clip), report for the
  * rest. With the comment_threads flag: a heart on every comment, Reply, and
- * the replies of a comment open under it. Writing stops when the owner pauses
- * comments in /admin/settings.
+ * the replies of a comment open under it. Supports custom emojis & GifSnap GIFs.
  */
 export function CommentsSheet({ clip, signedIn }: { clip: Clip; signedIn: boolean }) {
   const openSheet = useFeed((s) => s.openSheet);
@@ -65,6 +80,7 @@ export function CommentsSheet({ clip, signedIn }: { clip: Clip; signedIn: boolea
   const [replies, setReplies] = useState<Record<string, Comment[]>>({});
   const [replyTo, setReplyTo] = useState<Comment | null>(null);
   const [text, setText] = useState("");
+  const [pendingGif, setPendingGif] = useState<GifPick | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reporting, setReporting] = useState<string | null>(null);
@@ -98,14 +114,29 @@ export function CommentsSheet({ clip, signedIn }: { clip: Clip; signedIn: boolea
     setReplies((all) => ({ ...all, [parent.id]: readComments(res.data) }));
   }
 
+  function insertText(snippet: string) {
+    const el = input.current;
+    const start = el?.selectionStart ?? text.length;
+    const end = el?.selectionEnd ?? text.length;
+    const prefix = start > 0 && !/\s$/.test(text.slice(0, start)) ? " " : "";
+    const next = (text.slice(0, start) + prefix + snippet + text.slice(end)).slice(0, COMMENT_MAX);
+    setText(next);
+    requestAnimationFrame(() => input.current?.focus());
+  }
+
   async function post(e: FormEvent) {
     e.preventDefault();
     const body = text.trim();
-    if (!body || busy) return;
+    if ((!body && !pendingGif) || busy) return;
     setBusy(true);
     setError(null);
     const parent = replyTo ? (replyTo.parentId ?? replyTo.id) : null;
-    const res = await callRpc("add_comment", { p_video: clip.id, p_body: body, p_parent: parent });
+    const res = await callRpc("add_comment", {
+      p_video: clip.id,
+      p_body: body,
+      p_parent: parent,
+      p_gif: pendingGif?.url ?? null,
+    });
     setBusy(false);
     if (!res.ok) return setError(socialErrorText(res.code));
     const [made] = readComments([res.data]);
@@ -114,6 +145,7 @@ export function CommentsSheet({ clip, signedIn }: { clip: Clip; signedIn: boolea
       change(parent, (c) => ({ ...c, replyCount: c.replyCount + 1 }));
     } else if (made) setItems((list) => [made, ...(list ?? [])]);
     setText("");
+    setPendingGif(null);
     setReplyTo(null);
     patch(clip.id, { commentCount: clip.commentCount + 1 });
   }
@@ -156,7 +188,20 @@ export function CommentsSheet({ clip, signedIn }: { clip: Clip; signedIn: boolea
           {c.author.verified && <VerifiedIcon className="h-3.5 w-3.5" />}
           <span>· {timeAgo(c.createdAt)}</span>
         </p>
-        <p className="mt-0.5 break-words text-[14px] leading-5 text-text">{c.body}</p>
+        {c.body && (
+          <p className="mt-0.5 break-words text-[14px] leading-5 text-text">
+            <RichText text={c.body} emojiMap={c.emojiMap} />
+          </p>
+        )}
+        {c.gifUrl && (
+          // eslint-disable-next-line @next/next/no-img-element -- GifSnap animated GIF
+          <img
+            src={c.gifUrl}
+            alt="GIF"
+            loading="lazy"
+            className="mt-1.5 max-h-[160px] max-w-[200px] rounded-xl border border-divider bg-hover object-contain"
+          />
+        )}
         <p className="mt-1 flex items-center gap-4 text-[12px] font-medium text-text-2">
           {threads && signedIn && enabled && (
             <button
@@ -249,7 +294,31 @@ export function CommentsSheet({ clip, signedIn }: { clip: Clip; signedIn: boolea
                 </button>
               </p>
             )}
-            <form onSubmit={post} className="flex items-center gap-2">
+            {pendingGif && (
+              <div className="mb-2 flex items-center gap-2 rounded-xl border border-divider bg-hover p-2">
+                {/* eslint-disable-next-line @next/next/no-img-element -- pending GifSnap preview */}
+                <img src={pendingGif.previewUrl} alt={pendingGif.title} className="h-12 w-16 rounded-lg object-cover" />
+                <span className="flex-1 truncate text-[12px] text-text-2">GIF attached</span>
+                <button
+                  type="button"
+                  aria-label="Remove attached GIF"
+                  onClick={() => setPendingGif(null)}
+                  className="grid h-8 w-8 place-items-center rounded-full text-text-2 hover:bg-surface hover:text-text"
+                >
+                  <CloseIcon className="h-4 w-4" />
+                </button>
+              </div>
+            )}
+            <form onSubmit={post} className="flex items-center gap-1.5">
+              <EmojiGifPicker
+                signedIn={signedIn}
+                allowGif
+                gifMode="attachment"
+                placement="top"
+                align="left"
+                onSelectText={insertText}
+                onSelectGif={(g) => setPendingGif(g)}
+              />
               <input
                 ref={input}
                 aria-label={replyTo ? "Write a reply" : "Add a comment"}
@@ -259,7 +328,7 @@ export function CommentsSheet({ clip, signedIn }: { clip: Clip; signedIn: boolea
                 value={text}
                 onChange={(e) => setText(e.target.value)}
               />
-              <button type="submit" disabled={busy || !text.trim()} className="btn-primary shrink-0">
+              <button type="submit" disabled={busy || (!text.trim() && !pendingGif)} className="btn-primary shrink-0">
                 Post
               </button>
             </form>

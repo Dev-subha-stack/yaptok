@@ -1,14 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type Ref } from "react";
 import { Avatar } from "@/components/Avatar";
 import {
   BookmarkIcon,
   CheckIcon,
   CommentIcon,
-  FlagIcon,
   HeartIcon,
   MoreIcon,
   MutedIcon,
@@ -19,7 +17,6 @@ import {
 } from "@/components/icons";
 import { compactCount, timeAgo } from "@/lib/feed/format";
 import { clipSources, type Clip } from "@/lib/feed/types";
-import { loginUrl } from "@/lib/social/client";
 import { useFeed } from "@/lib/store/feed";
 import { useFlag } from "@/lib/store/session";
 import { useUi } from "@/lib/store/ui";
@@ -28,6 +25,7 @@ import { ClipMenu } from "./ClipMenu";
 import { CommentsSheet } from "./CommentsSheet";
 import { ReportSheet } from "./ReportSheet";
 import { ShareSheet } from "./ShareSheet";
+import { RichText } from "@/components/rich/RichText";
 import { useFollow, useLike, useSave } from "./useSocial";
 
 function RailButton({
@@ -94,7 +92,6 @@ export function ClipSlide({
   playerRef?: Ref<ClipPlayerHandle>;
   onToggleMute: () => void;
 }) {
-  const router = useRouter();
   const { src, poster } = clipSources(clip, mediaBase);
   const sheet = useFeed((s) => s.sheet);
   const openSheet = useFeed((s) => s.openSheet);
@@ -103,7 +100,6 @@ export function ClipSlide({
   const follows = useFlag("follows");
   const share = useFlag("share");
   const saves = useFlag("saves");
-  const reports = useFlag("reports");
   const profiles = useFlag("profiles");
   const hashtagPages = useFlag("hashtags");
   const gestures = useFlag("gestures");
@@ -175,7 +171,11 @@ export function ClipSlide({
             )}
             <span className="text-[13px] font-medium text-white/70">{timeAgo(clip.publishedAt ?? clip.createdAt)}</span>
           </div>
-          {clip.caption && <p className="mt-1.5 line-clamp-2 whitespace-pre-line text-[14px] leading-5 text-white/95">{clip.caption}</p>}
+          {clip.caption && (
+            <p className="mt-1.5 line-clamp-2 whitespace-pre-line text-[14px] leading-5 text-white/95">
+              <RichText text={clip.caption} emojiMap={clip.emojiMap} onVideo />
+            </p>
+          )}
           {clip.hashtags.length > 0 && (
             <p className="pointer-events-auto mt-1.5 line-clamp-1 text-[14px] font-bold leading-5">
               {clip.hashtags.map((t) =>
@@ -265,19 +265,6 @@ export function ClipSlide({
               testId="share"
             >
               <ShareIcon className="h-6 w-6" />
-            </RailButton>
-          )}
-
-          {reports && !clip.mine && (
-            <RailButton
-              label="Report"
-              onClick={() => {
-                if (!signedIn) return router.push(loginUrl(`/v/${clip.id}`));
-                openSheet(sheet === "report" ? null : "report");
-              }}
-              testId="report"
-            >
-              <FlagIcon className="h-5 w-5" />
             </RailButton>
           )}
 

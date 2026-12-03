@@ -69,6 +69,7 @@ export async function clipState(id: string): Promise<ClipState> {
 
 export type Profile = ClipAuthor & {
   bio: string;
+  bioEmojis?: Record<string, string>;
   banned: boolean;
   followerCount: number;
   followingCount: number;
@@ -116,11 +117,20 @@ export async function profileState(username: string, wanted: ProfileTab = "clips
     const tabsOn = mine && (await flagOn("saves", user?.id ?? null));
     const tab: ProfileTab = tabsOn ? wanted : "clips";
     const listed = tab === "clips" ? page.videos : await queryMyClips(user?.id ?? null, tab);
+    const rawBioEmojis =
+      p.bio_emojis && typeof p.bio_emojis === "object" && !Array.isArray(p.bio_emojis)
+        ? (p.bio_emojis as Record<string, unknown>)
+        : {};
+    const bioEmojis: Record<string, string> = {};
+    for (const [k, v] of Object.entries(rawBioEmojis)) {
+      if (typeof v === "string" && v) bioEmojis[k] = v;
+    }
     return {
       kind: "found",
       profile: {
         ...author,
         bio: typeof p.bio === "string" ? p.bio : "",
+        bioEmojis,
         banned: p.banned === true,
         followerCount: n(p.follower_count),
         followingCount: n(p.following_count),

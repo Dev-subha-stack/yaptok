@@ -1,7 +1,7 @@
 import { flagOn } from "@/lib/flags";
 import { cleanMediaPath, folderOf, serveMedia } from "@/lib/media/media";
 import { mediaContext } from "@/lib/media/server";
-import { serveLocalMediaFile } from "@/lib/storage/local";
+import { serveDbMediaFile } from "@/lib/storage/db-media";
 import { readR2Config } from "@/lib/upload/env";
 import { queryVideoById } from "@/src/db/queries.ts";
 import { getAuthFromRequest } from "@/src/lib/auth-server.ts";
@@ -34,5 +34,5 @@ export async function GET(request: Request, ctx: RouteContext<"/api/media/[video
   if (!row || !folder) {
     return Response.json({ error: "not_found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
   }
-  return serveLocalMediaFile(request, `${folder}/${file.path}`, row.mine === true);
+  return serveDbMediaFile(request, `${folder}/${file.path}`, row.mine === true);
 }

@@ -14,7 +14,7 @@ export type MediaStorage = {
   /** The object as text, or null when it does not exist. */
   getText(key: string): Promise<string | null>;
   /** A presigned GET link to the object. Made locally, no request to R2. */
-  presign(key: string, expiresIn: number): Promise<string>;
+  presign(key: string, expiresIn: number, downloadFilename?: string): Promise<string>;
 };
 
 export type MediaContext = {

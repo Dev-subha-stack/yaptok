@@ -1,7 +1,7 @@
 // The media route's view of R2: read a small text file, presign a GET.
 // Relative imports only, so the tests load it directly with a mocked client.
 
-import { GetObjectCommand, type S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import type { MediaStorage } from "./media.ts";
 
@@ -27,8 +27,32 @@ export function createMediaStorage(client: S3Client, bucket: string): MediaStora
         throw err;
       }
     },
-    presign(key, expiresIn) {
-      return getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn });
+    presign(key, expiresIn, downloadFilename) {
+      return getSignedUrl(
+        client,
+        new GetObjectCommand({
+          Bucket: bucket,
+          Key: key,
+          ...(downloadFilename ? { ResponseContentDisposition: `attachment; filename="${downloadFilename}"` } : {}),
+        }),
+        { expiresIn },
+      );
     },
   };
+}
+
+export async function putR2Asset(client: S3Client, bucket: string, key: string, body: Buffer, mime: string) {
+  await client.send(
+    new PutObjectCommand({
+      Bucket: bucket,
+      Key: key,
+      Body: body,
+      ContentType: mime,
+      CacheControl: "public, max-age=31536000, immutable",
+    }),
+  );
+}
+
+export async function deleteR2Asset(client: S3Client, bucket: string, key: string) {
+  await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key })).catch(() => undefined);
 }

@@ -6,6 +6,7 @@ import { Avatar } from "@/components/Avatar";
 import { useFollow } from "@/components/feed/useSocial";
 import { ClipGrid } from "@/components/feed/ClipGrid";
 import { ChartIcon, ClipIcon, VerifiedIcon } from "@/components/icons";
+import { RichText } from "@/components/rich/RichText";
 import { compactCount } from "@/lib/feed/format";
 import type { Profile, ProfileTab } from "@/lib/feed/server";
 import type { Clip } from "@/lib/feed/types";
@@ -81,7 +82,11 @@ export function ProfileView({
             {profile.verified && <VerifiedIcon className="h-5 w-5 shrink-0" />}
           </h1>
           <p className="text-[15px] text-text-2">@{profile.username}</p>
-          {profile.bio && <p className="mt-2 whitespace-pre-line text-[14px] leading-5 text-text">{profile.bio}</p>}
+          {profile.bio && (
+            <p className="mt-2 whitespace-pre-line text-[14px] leading-5 text-text">
+              <RichText text={profile.bio} emojiMap={profile.bioEmojis} />
+            </p>
+          )}
           <div className="mt-4 flex justify-center gap-8 sm:justify-start">
             <Stat value={profile.followingCount} label="Following" href={lists ? `/@${profile.username}/following` : undefined} />
             <Stat value={followers} label="Followers" href={lists ? `/@${profile.username}/followers` : undefined} />

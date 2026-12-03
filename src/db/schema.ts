@@ -1,8 +1,10 @@
 import {
   bigint,
   boolean,
+  customType,
   date,
   doublePrecision,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -13,6 +15,12 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType() {
+    return "bytea";
+  },
+});
 
 export const users = pgTable("users", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -181,6 +189,7 @@ export const comments = pgTable("comments", {
     .references(() => profiles.id, { onDelete: "cascade" }),
   parentId: uuid("parent_id"),
   body: text("body").notNull(),
+  gifUrl: text("gif_url"),
   likeCount: integer("like_count").notNull().default(0),
   replyCount: integer("reply_count").notNull().default(0),
   removedAt: timestamp("removed_at", { withTimezone: true }),
@@ -243,9 +252,76 @@ export const messages = pgTable("messages", {
     .notNull()
     .references(() => profiles.id, { onDelete: "cascade" }),
   body: text("body").notNull().default(""),
+  gifUrl: text("gif_url"),
   videoId: uuid("video_id").references(() => videos.id, { onDelete: "set null" }),
   hadVideo: boolean("had_video").notNull().default(false),
+  replyToId: integer("reply_to_id"),
+  editedAt: timestamp("edited_at", { withTimezone: true }),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
   readAt: timestamp("read_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const messageReactions = pgTable(
+  "message_reactions",
+  {
+    messageId: integer("message_id")
+      .notNull()
+      .references(() => messages.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    emoji: text("emoji").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.messageId, t.userId] })],
+);
+
+export const mediaObjects = pgTable("media_objects", {
+  key: text("key").primaryKey(),
+  mime: text("mime").notNull(),
+  size: bigint("size", { mode: "number" }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const mediaChunks = pgTable(
+  "media_chunks",
+  {
+    key: text("key")
+      .notNull()
+      .references(() => mediaObjects.key, { onDelete: "cascade" }),
+    chunkIndex: integer("chunk_index").notNull(),
+    byteStart: bigint("byte_start", { mode: "number" }).notNull(),
+    byteEnd: bigint("byte_end", { mode: "number" }).notNull(),
+    data: bytea("data").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.key, t.chunkIndex] }),
+    index("media_chunks_key_range_idx").on(t.key, t.byteStart, t.byteEnd),
+  ],
+);
+
+export const mediaUploadParts = pgTable(
+  "media_upload_parts",
+  {
+    uploadId: uuid("upload_id").notNull(),
+    partNumber: integer("part_number").notNull(),
+    chunkIndex: integer("chunk_index").notNull(),
+    etag: text("etag").notNull(),
+    data: bytea("data").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.uploadId, t.partNumber, t.chunkIndex] })],
+);
+
+export const customEmojis = pgTable("custom_emojis", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  creatorId: uuid("creator_id")
+    .notNull()
+    .references(() => profiles.id, { onDelete: "cascade" }),
+  shortcode: text("shortcode").notNull().unique(),
+  imageUrl: text("image_url").notNull(),
+  mime: text("mime").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 

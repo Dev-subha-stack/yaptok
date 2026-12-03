@@ -6,8 +6,11 @@ import {
   completeSignup,
   deleteAccount,
   deleteComment,
+  deleteMessage,
   deleteVideo,
+  editMessage,
   markInboxRead,
+  queryAvailableEmojis,
   queryCommentReplies,
   queryDmThread,
   queryDmThreads,
@@ -16,6 +19,7 @@ import {
   queryFollowList,
   queryInboxUnread,
   queryVideoComments,
+  reactMessage,
   recordShare,
   recordView,
   sendMessage,
@@ -81,7 +85,13 @@ export async function POST(request: Request) {
         data = await queryCommentReplies(uid, str(args.p_comment));
         break;
       case "add_comment":
-        data = await addComment(uid, str(args.p_video), str(args.p_body), typeof args.p_parent === "string" ? args.p_parent : null);
+        data = await addComment(
+          uid,
+          str(args.p_video),
+          str(args.p_body),
+          typeof args.p_parent === "string" ? args.p_parent : null,
+          typeof args.p_gif === "string" ? args.p_gif : null,
+        );
         break;
       case "delete_comment":
         data = await deleteComment(uid, str(args.p_comment));
@@ -123,7 +133,26 @@ export async function POST(request: Request) {
         data = await queryDmThread(uid, str(args.p_username));
         break;
       case "send_message":
-        data = await sendMessage(uid, str(args.p_to), str(args.p_body), typeof args.p_video === "string" ? args.p_video : null);
+        data = await sendMessage(
+          uid,
+          str(args.p_to),
+          str(args.p_body),
+          typeof args.p_video === "string" ? args.p_video : null,
+          typeof args.p_gif === "string" ? args.p_gif : null,
+          typeof args.p_reply_to === "number" ? args.p_reply_to : null,
+        );
+        break;
+      case "edit_message":
+        data = await editMessage(uid, Number(args.p_id), str(args.p_body));
+        break;
+      case "delete_message":
+        data = await deleteMessage(uid, Number(args.p_id));
+        break;
+      case "react_message":
+        data = await reactMessage(uid, Number(args.p_id), str(args.p_emoji));
+        break;
+      case "available_emojis":
+        data = await queryAvailableEmojis(uid);
         break;
       case "follow_list":
         data = await queryFollowList(

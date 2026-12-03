@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { CameraIcon, CheckIcon, UploadIcon } from "@/components/icons";
+import { EmojiGifPicker } from "@/components/rich/EmojiGifPicker";
 import { clipLength } from "@/lib/feed/format";
 import type { PublicSettings } from "@/lib/site/settings-core";
 import { useUpload } from "@/lib/store/upload";
@@ -41,9 +42,20 @@ export function Uploader({ settings, recordOn, blocked }: { settings: PublicSett
   const s = useUpload();
   const input = useRef<HTMLInputElement>(null);
   const preview = useRef<HTMLVideoElement>(null);
+  const captionRef = useRef<HTMLTextAreaElement>(null);
   const [dragging, setDragging] = useState(false);
   const [recording, setRecording] = useState(false);
   const limits = { maxBytes: settings.uploadMaxMb * 1024 * 1024, maxSeconds: settings.uploadMaxSeconds };
+
+  function insertCaptionSnippet(snippet: string) {
+    const el = captionRef.current;
+    const start = el?.selectionStart ?? s.caption.length;
+    const end = el?.selectionEnd ?? s.caption.length;
+    const prefix = start > 0 && !/\s$/.test(s.caption.slice(0, start)) ? " " : "";
+    const next = (s.caption.slice(0, start) + prefix + snippet + s.caption.slice(end)).slice(0, CAPTION_MAX);
+    s.edit({ caption: next });
+    requestAnimationFrame(() => captionRef.current?.focus());
+  }
 
   // Leaving the page while a file is on its way would lose it.
   const busy = s.phase === "signing" || s.phase === "uploading" || s.phase === "finishing";
@@ -182,21 +194,35 @@ export function Uploader({ settings, recordOn, blocked }: { settings: PublicSett
         </div>
 
         <div className="min-w-0 space-y-5">
-          <label className="block">
-            <span className="mb-1.5 flex justify-between text-[13px] text-text-2">
-              <span className="font-medium text-text">Caption</span>
-              <span>
-                {s.caption.length}/{CAPTION_MAX}
-              </span>
-            </span>
+          <div>
+            <div className="mb-1.5 flex items-center justify-between text-[13px] text-text-2">
+              <label htmlFor="upload-caption" className="font-medium text-text">
+                Caption
+              </label>
+              <div className="flex items-center gap-2">
+                <EmojiGifPicker
+                  signedIn={blocked === null}
+                  allowGif
+                  gifMode="token"
+                  placement="bottom"
+                  align="right"
+                  onSelectText={insertCaptionSnippet}
+                />
+                <span>
+                  {s.caption.length}/{CAPTION_MAX}
+                </span>
+              </div>
+            </div>
             <textarea
+              id="upload-caption"
+              ref={captionRef}
               className="field min-h-[110px] text-[15px]"
-              placeholder="What is this clip about?"
+              placeholder="What is this clip about? Custom emojis and GIFs work here."
               maxLength={CAPTION_MAX}
               value={s.caption}
               onChange={(e) => s.edit({ caption: e.target.value })}
             />
-          </label>
+          </div>
 
           <label className="block">
             <span className="mb-1.5 flex justify-between text-[13px] text-text-2">

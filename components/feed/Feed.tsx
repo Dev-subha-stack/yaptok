@@ -48,6 +48,8 @@ export function Feed({
   const step = useFeed((s) => s.step);
   const muted = useUi((s) => s.muted);
   const setMuted = useUi((s) => s.setMuted);
+  const autoplayBlocked = useUi((s) => s.autoplayBlocked);
+  const resumeUnmuted = useUi((s) => s.resumeUnmuted);
   const stageRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<ClipPlayerHandle>(null);
   const lastWheel = useRef(0);
@@ -67,6 +69,20 @@ export function Feed({
     // Only on mount: a re-render must not restart the feed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!autoplayBlocked) return;
+    const unlock = (e: Event) => {
+      if ((e.target as HTMLElement | null)?.closest?.('[data-rail="sound"]')) return;
+      resumeUnmuted();
+    };
+    window.addEventListener("pointerdown", unlock, { passive: true, capture: true });
+    window.addEventListener("keydown", unlock, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock, { capture: true });
+      window.removeEventListener("keydown", unlock, { capture: true });
+    };
+  }, [autoplayBlocked, resumeUnmuted]);
   // Hidden behind another page: draw nothing, so no second set of players exists.
   const list = ready ? clips : parked ? [] : initial;
   const at = ready ? index : 0;

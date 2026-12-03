@@ -36,7 +36,7 @@ export function scrubTime(x: number, left: number, width: number, duration: numb
   return Math.round(share * duration * 100) / 100;
 }
 
-/** What the sound button remembered from the last visit: true is muted. Anything unknown is muted. */
+/** What the sound button remembered from the last visit: true is muted. Defaults to unmuted unless muted explicitly. */
 export function readMutedPref(stored: string | null): boolean {
-  return stored !== "on";
+  return stored === "off";
 }

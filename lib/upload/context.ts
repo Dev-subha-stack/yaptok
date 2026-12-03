@@ -1,19 +1,19 @@
 import "server-only";
 import { flagOn } from "@/lib/flags";
 import { getSettings } from "@/lib/site/settings";
-import { createLocalUploadStorage } from "@/lib/storage/local";
+import { createDbUploadStorage } from "@/lib/storage/db-media";
 import { getAuthFromRequest } from "@/src/lib/auth-server.ts";
 import { createUploadDb } from "./db";
 import { readR2Config } from "./env";
 import type { HandlerResult, UploadContext } from "./handlers";
 import { createR2Client, createR2Storage } from "./r2";
 
-/** The R2 or built-in local storage, Cloud SQL and session for the upload routes. */
+/** The R2 or built-in Cloud SQL storage, Cloud SQL metadata and session for the upload routes. */
 export async function uploadContext(request?: Request): Promise<UploadContext> {
   const r2 = readR2Config();
   const user = await getAuthFromRequest(request);
   return {
-    storage: r2 ? createR2Storage(createR2Client(r2), r2.bucket) : createLocalUploadStorage(),
+    storage: r2 ? createR2Storage(createR2Client(r2), r2.bucket) : createDbUploadStorage(),
     db: createUploadDb(user?.id ?? null),
     userId: async () => user?.id ?? null,
     flagOn: (userId) => flagOn("upload", userId),

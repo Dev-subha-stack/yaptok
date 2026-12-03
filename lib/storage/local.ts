@@ -18,13 +18,16 @@ const MIME_BY_EXT: Record<string, string> = {
   m4s: "video/iso.segment",
   webp: "image/webp",
   jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  gif: "image/gif",
   vtt: "text/vtt; charset=utf-8",
   m3u8: "application/vnd.apple.mpegurl",
 };
 
 export function localMediaRoot(): string {
   const configured = process.env.LOCAL_MEDIA_DIR?.trim();
-  return path.resolve(configured || path.join(process.cwd(), ".yaptok-media"));
+  return path.resolve(/*turbopackIgnore: true*/ configured || path.join(process.cwd(), ".yaptok-media"));
 }
 
 function safeResolve(key: string): string {
@@ -103,7 +106,7 @@ export function createLocalUploadStorage(): UploadStorage {
 
     async objectSize(key) {
       try {
-        const info = await stat(safeResolve(key));
+        const info = await stat(/*turbopackIgnore: true*/ safeResolve(key));
         return info.isFile() ? info.size : null;
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
@@ -136,7 +139,24 @@ function parseRange(header: string | null, total: number): { start: number; end:
   return { start, end };
 }
 
-export async function serveLocalMediaFile(request: Request, key: string, isOwner: boolean): Promise<Response> {
+export async function saveLocalAsset(key: string, body: Buffer): Promise<void> {
+  const fullPath = safeResolve(key);
+  await mkdir(path.dirname(fullPath), { recursive: true });
+  const tmp = `${fullPath}.${randomUUID()}.tmp`;
+  await writeFile(tmp, body);
+  await rename(tmp, fullPath);
+}
+
+export async function deleteLocalAsset(key: string): Promise<void> {
+  try {
+    await rm(safeResolve(key), { force: true });
+  } catch {
+    // Ignore invalid or missing local asset keys.
+  }
+}
+
+export async function serveLocalAsset(request: Request, key: string): Promise<Response> {
+  void request;
   let fullPath: string;
   try {
     fullPath = safeResolve(key);
@@ -146,7 +166,44 @@ export async function serveLocalMediaFile(request: Request, key: string, isOwner
 
   let size: number;
   try {
-    const info = await stat(fullPath);
+    const info = await stat(/*turbopackIgnore: true*/ fullPath);
+    if (!info.isFile()) {
+      return Response.json({ error: "not_found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
+    }
+    size = info.size;
+  } catch {
+    return Response.json({ error: "not_found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
+  }
+
+  const ext = fullPath.split(".").pop()?.toLowerCase() ?? "";
+  const contentType = MIME_BY_EXT[ext] ?? "application/octet-stream";
+  const stream = Readable.toWeb(createReadStream(/*turbopackIgnore: true*/ fullPath)) as ReadableStream;
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      "Content-Type": contentType,
+      "Content-Length": String(size),
+      "Cache-Control": "public, max-age=31536000, immutable",
+    },
+  });
+}
+
+export async function serveLocalMediaFile(
+  request: Request,
+  key: string,
+  isOwner: boolean,
+  downloadFilename?: string,
+): Promise<Response> {
+  let fullPath: string;
+  try {
+    fullPath = safeResolve(key);
+  } catch {
+    return Response.json({ error: "not_found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
+  }
+
+  let size: number;
+  try {
+    const info = await stat(/*turbopackIgnore: true*/ fullPath);
     if (!info.isFile()) {
       return Response.json({ error: "not_found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
     }
@@ -159,19 +216,26 @@ export async function serveLocalMediaFile(request: Request, key: string, isOwner
   const contentType = MIME_BY_EXT[ext] ?? "application/octet-stream";
   const cacheControl = isOwner ? "private, no-store" : "private, max-age=300";
 
+  const withDisposition = (headers: Record<string, string>): Record<string, string> => {
+    if (downloadFilename) {
+      headers["Content-Disposition"] = `attachment; filename="${downloadFilename}"`;
+    }
+    return headers;
+  };
+
   if (size === 0) {
     return new Response(null, {
       status: 200,
-      headers: {
+      headers: withDisposition({
         "Content-Type": contentType,
         "Content-Length": "0",
         "Accept-Ranges": "bytes",
         "Cache-Control": cacheControl,
-      },
+      }),
     });
   }
 
-  const range = parseRange(request.headers.get("range"), size);
+  const range = downloadFilename ? null : parseRange(request.headers.get("range"), size);
   if (range === "invalid") {
     return new Response(null, {
       status: 416,
@@ -184,7 +248,9 @@ export async function serveLocalMediaFile(request: Request, key: string, isOwner
 
   if (range) {
     const length = range.end - range.start + 1;
-    const stream = Readable.toWeb(createReadStream(fullPath, { start: range.start, end: range.end })) as ReadableStream;
+    const stream = Readable.toWeb(
+      createReadStream(/*turbopackIgnore: true*/ fullPath, { start: range.start, end: range.end }),
+    ) as ReadableStream;
     return new Response(stream, {
       status: 206,
       headers: {
@@ -197,14 +263,14 @@ export async function serveLocalMediaFile(request: Request, key: string, isOwner
     });
   }
 
-  const stream = Readable.toWeb(createReadStream(fullPath)) as ReadableStream;
+  const stream = Readable.toWeb(createReadStream(/*turbopackIgnore: true*/ fullPath)) as ReadableStream;
   return new Response(stream, {
     status: 200,
-    headers: {
+    headers: withDisposition({
       "Content-Type": contentType,
       "Content-Length": String(size),
       "Accept-Ranges": "bytes",
       "Cache-Control": cacheControl,
-    },
+    }),
   });
 }

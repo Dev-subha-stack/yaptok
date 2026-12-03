@@ -120,6 +120,7 @@ export function ClipPlayer({
     }
     let cancelled = false;
     const play = () => {
+      video.muted = muted;
       video.play().catch((err: unknown) => {
         if (cancelled) return;
         if (!video.muted && err instanceof DOMException && err.name === "NotAllowedError") {

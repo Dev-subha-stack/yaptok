@@ -164,6 +164,37 @@ export const SquarePlusIcon = line(
   </>,
 );
 
+export const DownloadIcon = line(<path d="M12 4v11M7.5 11.5 12 16l4.5-4.5M5 20h14" />);
+export const SmileIcon = line(
+  <>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M8.5 14.5s1.4 2 3.5 2 3.5-2 3.5-2" />
+    <circle cx="9" cy="10" r=".75" fill="currentColor" />
+    <circle cx="15" cy="10" r=".75" fill="currentColor" />
+  </>,
+);
+export const GifIcon = line(
+  <>
+    <rect x="2.5" y="5" width="19" height="14" rx="4" />
+    <path d="M9 10.2a1.8 1.8 0 0 0-3 1.3v1a1.8 1.8 0 0 0 3 1.3V12H7.6M12 9.5v5M15 14.5v-5h3M15 12h2" />
+  </>,
+);
+export const MessageIcon = line(
+  <path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z" />,
+);
+export const ReplyIcon = line(
+  <>
+    <polyline points="9 14 4 9 9 4" />
+    <path d="M20 20v-7a4 4 0 0 0-4-4H4" />
+  </>,
+);
+export const EditIcon = line(
+  <>
+    <path d="M12 20h9" />
+    <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+  </>,
+);
+
 /** The small "verified" badge next to a creator's name. */
 export function VerifiedIcon({ className }: IconProps) {
   return (
