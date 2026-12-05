@@ -3,7 +3,8 @@ import { Suspense } from "react";
 import { Plus_Jakarta_Sans } from "next/font/google";
 import { OnboardingGuard } from "@/components/OnboardingGuard";
 import { AdminShortcut } from "@/components/shell/AdminShortcut";
-import { Banner, BottomBar, SideRail } from "@/components/shell/Nav";
+import { Banner, BottomBar, MobileNotificationsButton, SideRail } from "@/components/shell/Nav";
+import { NotificationWatcher } from "@/components/shell/NotificationWatcher";
 import { SessionLoader } from "@/components/shell/SessionLoader";
 import { Toast } from "@/components/Toast";
 import { BRAND } from "@/lib/brand";
@@ -43,6 +44,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <SessionLoader />
         </Suspense>
         <Suspense fallback={null}>
+          <NotificationWatcher />
+        </Suspense>
+        <Suspense fallback={null}>
           <OnboardingGuard />
         </Suspense>
         <Suspense fallback={null}>
@@ -54,6 +58,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             {children}
           </main>
         </div>
+        <Suspense fallback={null}>
+          <MobileNotificationsButton />
+        </Suspense>
+        <Suspense fallback={null}>
+          <MobileNotificationsButton />
+        </Suspense>
         <Suspense fallback={null}>
           <BottomBar />
         </Suspense>

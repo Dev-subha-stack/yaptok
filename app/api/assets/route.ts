@@ -9,11 +9,14 @@ import {
   normalizeShortcode,
   shortcodeProblem,
 } from "@/lib/rich/tokens";
+import { THEME_IMAGE_MAX_BYTES } from "@/lib/social/chat-theme";
+import { THEME_IMAGE_MAX_BYTES } from "@/lib/social/chat-theme";
 import { deleteDbAsset, saveDbAsset } from "@/lib/storage/db-media";
 import { readR2Config } from "@/lib/upload/env";
 import { createR2Client } from "@/lib/upload/r2";
 import { db } from "@/src/db/index.ts";
 import { customEmojis, profiles } from "@/src/db/schema.ts";
+import { invalidateUserCache } from "@/src/db/users.ts";
 import { getAuthFromRequest } from "@/src/lib/auth-server.ts";
 
 function assetUrlForKey(key: string): string {
@@ -88,6 +91,7 @@ export async function POST(request: Request) {
     const avatarUrl = assetUrlForKey(key);
     const oldKey = keyFromAssetUrl(profile.avatarUrl);
     await db.update(profiles).set({ avatarUrl }).where(eq(profiles.id, user.id));
+    invalidateUserCache(user.id);
     if (oldKey && oldKey !== key) void removeStoredAsset(oldKey);
     return NextResponse.json({ ok: true, avatarUrl });
   }
@@ -146,6 +150,26 @@ export async function POST(request: Request) {
     }
   }
 
+  if (kind === "poster") {
+    if (mime === "image/gif" || file.size <= 0 || file.size > 1024 * 1024) {
+      return NextResponse.json({ error: "poster_invalid" }, { status: 400 });
+    }
+    const key = `posters/${user.id}/${randomUUID()}.${ext}`;
+    const bytes = Buffer.from(await file.arrayBuffer());
+    await storeAsset(key, bytes, mime);
+    return NextResponse.json({ ok: true, posterUrl: assetUrlForKey(key) });
+  }
+
+  if (kind === "chat_theme") {
+    if (file.size <= 0 || file.size > THEME_IMAGE_MAX_BYTES) {
+      return NextResponse.json({ error: "theme_image_too_large" }, { status: 400 });
+    }
+    const key = `themes/${user.id}/${randomUUID()}.${ext}`;
+    const bytes = Buffer.from(await file.arrayBuffer());
+    await storeAsset(key, bytes, mime);
+    return NextResponse.json({ ok: true, imageUrl: assetUrlForKey(key) });
+  }
+
   return NextResponse.json({ error: "bad_kind" }, { status: 400 });
 }
 
@@ -163,6 +187,7 @@ export async function DELETE(request: Request) {
   if (body?.kind === "avatar") {
     const oldKey = keyFromAssetUrl(profile.avatarUrl);
     await db.update(profiles).set({ avatarUrl: null }).where(eq(profiles.id, user.id));
+    invalidateUserCache(user.id);
     void removeStoredAsset(oldKey);
     return NextResponse.json({ ok: true });
   }

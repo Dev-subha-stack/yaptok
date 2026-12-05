@@ -17,6 +17,7 @@ import {
   type CustomEmojiItem,
 } from "@/lib/rich/tokens";
 import { callRpc } from "@/lib/social/client";
+import { playNotificationSound } from "@/lib/sound";
 import { useEmojis } from "@/lib/store/emojis";
 import { useSession } from "@/lib/store/session";
 import { useUi } from "@/lib/store/ui";
@@ -25,6 +26,7 @@ import { FormError, TextField } from "../auth/fields";
 import { useUsernameCheck, usernameNote } from "../auth/useUsernameCheck";
 import { PlusIcon, TrashIcon } from "../icons";
 import { EmojiGifPicker } from "../rich/EmojiGifPicker";
+import { AvatarAdjustModal } from "./AvatarAdjustModal";
 import { DeleteAccount } from "./DeleteAccount";
 
 export type SettingsProfile = {
@@ -57,6 +59,7 @@ export function SettingsForm({ profile, disabled }: { profile: SettingsProfile; 
   const [avatarUrl, setAvatarUrl] = useState<string | null>(profile.avatarUrl);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarErr, setAvatarErr] = useState<string | null>(null);
+  const [avatarDraft, setAvatarDraft] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -76,7 +79,15 @@ export function SettingsForm({ profile, disabled }: { profile: SettingsProfile; 
   const addEmoji = useEmojis((s) => s.addEmoji);
   const removeEmoji = useEmojis((s) => s.removeEmoji);
 
+  const notifySounds = useUi((s) => s.notifySounds);
+  const setNotifySounds = useUi((s) => s.setNotifySounds);
+  const syncNotifySounds = useUi((s) => s.syncNotifySounds);
+
   const myEmojis = emojiItems.filter((e) => e.mine);
+
+  useEffect(() => {
+    syncNotifySounds();
+  }, [syncNotifySounds]);
 
   useEffect(() => {
     if (!disabled) void loadEmojis(profile.id);
@@ -102,15 +113,14 @@ export function SettingsForm({ profile, disabled }: { profile: SettingsProfile; 
     sess.setUser({ ...sess.user, ...next }, sess.admin);
   }
 
-  async function onAvatarPick(e: ChangeEvent<HTMLInputElement>) {
+  async function uploadAvatarFile(file: File) {
     setAvatarErr(null);
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
     if (!IMAGE_ASSET_TYPES[file.type.toLowerCase()]) {
+      setAvatarDraft(null);
       return setAvatarErr("Use a PNG, JPG, WebP, or GIF image.");
     }
     if (file.size > AVATAR_MAX_BYTES) {
+      setAvatarDraft(null);
       return setAvatarErr("Profile pictures must be 5 MB or smaller.");
     }
     setAvatarBusy(true);
@@ -125,6 +135,7 @@ export function SettingsForm({ profile, disabled }: { profile: SettingsProfile; 
         setAvatarBusy(false);
         return;
       }
+      setAvatarDraft(null);
       setAvatarUrl(data.avatarUrl);
       syncSessionProfile({ avatarUrl: data.avatarUrl });
       showToast("Profile picture updated");
@@ -132,6 +143,42 @@ export function SettingsForm({ profile, disabled }: { profile: SettingsProfile; 
       router.refresh();
     } catch {
       setAvatarErr("Upload failed. Try again.");
+      setAvatarBusy(false);
+    }
+  }
+
+  function onAvatarPick(e: ChangeEvent<HTMLInputElement>) {
+    setAvatarErr(null);
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!IMAGE_ASSET_TYPES[file.type.toLowerCase()]) {
+      return setAvatarErr("Use a PNG, JPG, WebP, or GIF image.");
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      return setAvatarErr("Choose an image 20 MB or smaller.");
+    }
+    setAvatarDraft(file);
+  }
+
+  async function openAdjustCurrentAvatar() {
+    if (!avatarUrl || avatarBusy) return;
+    setAvatarErr(null);
+    setAvatarBusy(true);
+    try {
+      const res = await fetch(avatarUrl);
+      if (!res.ok) throw new Error("fetch_failed");
+      const blob = await res.blob();
+      if (!IMAGE_ASSET_TYPES[blob.type.toLowerCase()]) {
+        setAvatarErr("Upload a new picture to adjust it.");
+        setAvatarBusy(false);
+        return;
+      }
+      const ext = IMAGE_ASSET_TYPES[blob.type.toLowerCase()] ?? "webp";
+      setAvatarDraft(new File([blob], `current-avatar.${ext}`, { type: blob.type }));
+      setAvatarBusy(false);
+    } catch {
+      setAvatarErr("Could not load this external picture for editing. Upload an image directly to adjust it.");
       setAvatarBusy(false);
     }
   }
@@ -278,7 +325,7 @@ export function SettingsForm({ profile, disabled }: { profile: SettingsProfile; 
             accept="image/png,image/jpeg,image/webp,image/gif"
             className="hidden"
             disabled={disabled || avatarBusy}
-            onChange={(e) => void onAvatarPick(e)}
+            onChange={(e) => onAvatarPick(e)}
           />
           <div className="space-y-2">
             <div className="flex flex-wrap gap-2">
@@ -288,8 +335,19 @@ export function SettingsForm({ profile, disabled }: { profile: SettingsProfile; 
                 onClick={() => avatarInput.current?.click()}
                 className="btn-ghost juicy-btn"
               >
-                {avatarBusy ? "Uploading" : "Change picture"}
+                {avatarBusy ? "Working..." : "Change picture"}
               </button>
+              {avatarUrl && (
+                <button
+                  type="button"
+                  disabled={disabled || avatarBusy}
+                  onClick={() => void openAdjustCurrentAvatar()}
+                  data-avatar-adjust-btn
+                  className="btn-ghost juicy-btn"
+                >
+                  Adjust
+                </button>
+              )}
               {avatarUrl && (
                 <button
                   type="button"
@@ -305,6 +363,19 @@ export function SettingsForm({ profile, disabled }: { profile: SettingsProfile; 
           </div>
         </div>
       </Section>
+
+      {avatarDraft && (
+        <AvatarAdjustModal
+          key={`${avatarDraft.name}-${avatarDraft.size}-${avatarDraft.lastModified}`}
+          file={avatarDraft}
+          busy={avatarBusy}
+          onCancel={() => {
+            if (!avatarBusy) setAvatarDraft(null);
+          }}
+          onSave={(cropped) => void uploadAvatarFile(cropped)}
+          onUseOriginalGif={(gif) => void uploadAvatarFile(gif)}
+        />
+      )}
 
       <form onSubmit={save}>
         <Section title="Name and username" description="Your name and username are public.">
@@ -447,6 +518,47 @@ export function SettingsForm({ profile, disabled }: { profile: SettingsProfile; 
               ))}
             </ul>
           )}
+        </div>
+      </Section>
+
+      <Section title="Notifications" description="Play a sound when you get new direct messages, likes, comments, replies, or followers.">
+        <div className="flex max-w-[560px] flex-wrap items-center justify-between gap-4 rounded-2xl border border-divider bg-hover px-4 py-3.5">
+          <div>
+            <p className="text-[14px] font-medium text-text">Notification sounds</p>
+            <p className="text-[12px] text-text-2">Chimes for incoming DMs and all activity alerts</p>
+          </div>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => playNotificationSound("notify", { force: true })}
+              className="btn-ghost !h-8 !px-3 text-[12px]"
+            >
+              Test sound
+            </button>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={notifySounds}
+              aria-label="Notification sounds"
+              disabled={disabled}
+              onClick={() => {
+                const next = !notifySounds;
+                setNotifySounds(next);
+                if (next) playNotificationSound("success", { force: true });
+                showToast(next ? "Notification sounds on" : "Notification sounds off");
+              }}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                notifySounds ? "bg-[#22c55e]" : "bg-active"
+              }`}
+            >
+              <span
+                className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                  notifySounds ? "translate-x-[22px]" : "translate-x-[2px]"
+                }`}
+              />
+            </button>
+          </div>
         </div>
       </Section>
 

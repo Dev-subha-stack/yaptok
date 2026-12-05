@@ -23,18 +23,39 @@ function fallback(): FlagsResult {
   };
 }
 
+const FLAGS_TTL_MS = 15_000;
+let cachedFlags: { value: FlagsResult; expiresAt: number } | null = null;
+let inflightFlags: Promise<FlagsResult> | null = null;
+
+export function invalidateFlagsCache() {
+  cachedFlags = null;
+  inflightFlags = null;
+}
+
 /**
- * All flags, read once per request from Cloud SQL.
+ * All flags, cached briefly across requests and deduplicated per render pass.
  */
 export const getFlags = cache(async (): Promise<FlagsResult> => {
-  try {
-    const flags = await queryFlags();
-    if (flags.length === 0) return fallback();
-    return { source: "table", flags };
-  } catch (error) {
-    console.error("Failed to load feature flags:", error);
-    return fallback();
+  const now = Date.now();
+  if (cachedFlags && cachedFlags.expiresAt > now) {
+    return cachedFlags.value;
   }
+  if (!inflightFlags) {
+    inflightFlags = (async () => {
+      try {
+        const flags = await queryFlags();
+        const result: FlagsResult = flags.length === 0 ? fallback() : { source: "table", flags };
+        cachedFlags = { value: result, expiresAt: Date.now() + FLAGS_TTL_MS };
+        return result;
+      } catch (error) {
+        console.error("Failed to load feature flags:", error);
+        return fallback();
+      } finally {
+        inflightFlags = null;
+      }
+    })();
+  }
+  return inflightFlags;
 });
 
 /**

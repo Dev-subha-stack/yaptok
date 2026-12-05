@@ -1,13 +1,66 @@
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { and, asc, eq, gte, inArray, lte } from "drizzle-orm";
-import { deleteLocalAsset, serveLocalAsset, serveLocalMediaFile } from "@/lib/storage/local";
+import { deleteLocalAsset, localMediaFileExists, localMediaRootExists, serveLocalAsset, serveLocalMediaFile } from "@/lib/storage/local";
 import type { UploadStorage } from "@/lib/upload/handlers";
 import { db } from "@/src/db/index.ts";
 import { mediaChunks, mediaObjects, mediaUploadParts } from "@/src/db/schema.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CHUNK_SIZE = 1024 * 1024; // 1 MB per PostgreSQL bytea chunk
+const DB_PART_SIZE = 4 * 1024 * 1024; // 4 MB per HTTP upload part to avoid proxy body limits
+const MEDIA_META_TTL_MS = 15_000;
+
+type MediaObjectMeta = {
+  mime: string;
+  size: number;
+  etag: string;
+  expiresAt: number;
+};
+
+const mediaMetaCache = new Map<string, MediaObjectMeta>();
+const existingKeyCache = new Map<string, { exists: boolean; expiresAt: number }>();
+
+function invalidateMediaMeta(key: string) {
+  const clean = key.replace(/^\/+/, "");
+  mediaMetaCache.delete(clean);
+  existingKeyCache.delete(clean);
+}
+
+async function getMediaObjectMeta(clean: string): Promise<MediaObjectMeta | null> {
+  const cached = mediaMetaCache.get(clean);
+  const now = Date.now();
+  if (cached && cached.expiresAt > now) {
+    return cached;
+  }
+  const [obj] = await db
+    .select({
+      mime: mediaObjects.mime,
+      size: mediaObjects.size,
+      createdAt: mediaObjects.createdAt,
+    })
+    .from(mediaObjects)
+    .where(eq(mediaObjects.key, clean))
+    .limit(1);
+  if (!obj) return null;
+  const size = Number(obj.size);
+  const mime = obj.mime || guessMime(clean);
+  const createdMs = obj.createdAt instanceof Date ? obj.createdAt.getTime() : 0;
+  const entry: MediaObjectMeta = {
+    mime,
+    size,
+    etag: `"${size}-${createdMs}"`,
+    expiresAt: now + MEDIA_META_TTL_MS,
+  };
+  if (size > 0) {
+    if (mediaMetaCache.size >= 500) {
+      const oldest = mediaMetaCache.keys().next().value;
+      if (oldest) mediaMetaCache.delete(oldest);
+    }
+    mediaMetaCache.set(clean, entry);
+  }
+  return entry;
+}
 
 const MIME_BY_EXT: Record<string, string> = {
   mp4: "video/mp4",
@@ -64,6 +117,7 @@ function parseRange(header: string | null, total: number): { start: number; end:
 function streamRangeFromDb(key: string, start: number, end: number): ReadableStream<Uint8Array> {
   let nextOffset = start;
   let cancelled = false;
+  let firstPull = true;
 
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
@@ -72,6 +126,8 @@ function streamRangeFromDb(key: string, start: number, end: number): ReadableStr
         return;
       }
       const prevOffset = nextOffset;
+      const chunkLimit = firstPull ? 2 : 6;
+      firstPull = false;
       const rows = await db
         .select({
           byteStart: mediaChunks.byteStart,
@@ -81,7 +137,7 @@ function streamRangeFromDb(key: string, start: number, end: number): ReadableStr
         .from(mediaChunks)
         .where(and(eq(mediaChunks.key, key), gte(mediaChunks.byteEnd, nextOffset), lte(mediaChunks.byteStart, end)))
         .orderBy(asc(mediaChunks.chunkIndex))
-        .limit(4);
+        .limit(chunkLimit);
 
       if (cancelled) return;
       if (rows.length === 0) {
@@ -122,6 +178,7 @@ function streamRangeFromDb(key: string, start: number, end: number): ReadableStr
  */
 export function createDbUploadStorage(): UploadStorage {
   return {
+    partSize: DB_PART_SIZE,
     async createMultipart(_key, mime) {
       const uploadId = randomUUID();
       await db.insert(mediaUploadParts).values({
@@ -242,6 +299,7 @@ export function createDbUploadStorage(): UploadStorage {
         await tx.update(mediaObjects).set({ size: offset }).where(eq(mediaObjects.key, clean));
         await tx.delete(mediaUploadParts).where(eq(mediaUploadParts.uploadId, normalizedId));
       });
+      invalidateMediaMeta(clean);
     },
 
     async abortMultipart(_key, uploadId) {
@@ -285,11 +343,13 @@ export async function saveDbAsset(key: string, body: Buffer, mime: string): Prom
       idx += 1;
     }
   });
+  invalidateMediaMeta(clean);
 }
 
 export async function deleteDbAsset(key: string): Promise<void> {
   try {
     const clean = cleanKey(key);
+    invalidateMediaMeta(clean);
     await db.delete(mediaObjects).where(eq(mediaObjects.key, clean));
   } catch {
     // Ignore invalid keys or missing objects.
@@ -306,8 +366,63 @@ export async function deleteDbMediaKeys(keys: (string | null | undefined)[]): Pr
     }
   }).filter(Boolean))];
   if (valid.length === 0) return;
+  for (const k of valid) invalidateMediaMeta(k);
   await db.delete(mediaObjects).where(inArray(mediaObjects.key, valid)).catch(() => undefined);
   await Promise.all(valid.map((k) => deleteLocalAsset(k)));
+}
+
+export async function existingDbOrLocalMediaKeys(keys: (string | null | undefined)[]): Promise<Set<string>> {
+  const valid = [...new Set(keys.filter((k): k is string => Boolean(k)).map((k) => {
+    try {
+      return cleanKey(k);
+    } catch {
+      return "";
+    }
+  }).filter(Boolean))];
+  if (valid.length === 0) return new Set();
+
+  const now = Date.now();
+  const found = new Set<string>();
+  const uncached: string[] = [];
+
+  for (const k of valid) {
+    const cached = existingKeyCache.get(k);
+    if (cached && cached.expiresAt > now) {
+      if (cached.exists) found.add(k);
+    } else {
+      uncached.push(k);
+    }
+  }
+  if (uncached.length === 0) return found;
+
+  const dbRows = await db
+    .select({ key: mediaObjects.key })
+    .from(mediaObjects)
+    .where(inArray(mediaObjects.key, uncached))
+    .catch(() => []);
+
+  const newlyFound = new Set(dbRows.map((r) => r.key));
+  for (const k of newlyFound) found.add(k);
+  const missing = uncached.filter((k) => !newlyFound.has(k));
+  if (missing.length > 0 && (await localMediaRootExists())) {
+    const localChecks = await Promise.all(missing.map(async (k) => ((await localMediaFileExists(k)) ? k : null)));
+    for (const k of localChecks) {
+      if (k) {
+        found.add(k);
+        newlyFound.add(k);
+      }
+    }
+  }
+
+  const expiresAt = now + MEDIA_META_TTL_MS;
+  for (const k of uncached) {
+    if (existingKeyCache.size >= 1000) {
+      const oldest = existingKeyCache.keys().next().value;
+      if (oldest) existingKeyCache.delete(oldest);
+    }
+    existingKeyCache.set(k, { exists: newlyFound.has(k), expiresAt });
+  }
+  return found;
 }
 
 export async function serveDbAsset(request: Request, key: string): Promise<Response> {
@@ -318,18 +433,23 @@ export async function serveDbAsset(request: Request, key: string): Promise<Respo
     return Response.json({ error: "not_found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
   }
 
-  const [obj] = await db.select().from(mediaObjects).where(eq(mediaObjects.key, clean)).limit(1);
+  const obj = await getMediaObjectMeta(clean);
   if (!obj) {
     return serveLocalAsset(request, clean);
   }
 
-  const size = Number(obj.size);
-  const contentType = obj.mime || guessMime(clean);
+  const size = obj.size;
+  const contentType = obj.mime;
   const headers: Record<string, string> = {
     "Content-Type": contentType,
     "Content-Length": String(size),
+    ETag: obj.etag,
     "Cache-Control": "public, max-age=31536000, immutable",
   };
+
+  if (request.headers.get("if-none-match") === obj.etag) {
+    return new Response(null, { status: 304, headers });
+  }
 
   if (request.method === "HEAD" || size === 0) {
     return new Response(null, { status: 200, headers });
@@ -352,14 +472,17 @@ export async function serveDbMediaFile(
     return Response.json({ error: "not_found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
   }
 
-  const [obj] = await db.select().from(mediaObjects).where(eq(mediaObjects.key, clean)).limit(1);
+  const obj = await getMediaObjectMeta(clean);
   if (!obj) {
     return serveLocalMediaFile(request, clean, isOwner, downloadFilename);
   }
 
-  const size = Number(obj.size);
-  const contentType = obj.mime || guessMime(clean);
-  const cacheControl = isOwner ? "private, no-store" : "private, max-age=300";
+  const size = obj.size;
+  const rawMime = obj.mime;
+  const ua = request.headers.get("user-agent") ?? "";
+  const isSafari = /safari/i.test(ua) && !/chrome|chromium|crios|android|edg/i.test(ua);
+  const contentType = !downloadFilename && rawMime === "video/quicktime" && !isSafari ? "video/mp4" : rawMime;
+  const cacheControl = isOwner ? "private, max-age=0, must-revalidate" : "public, max-age=3600";
 
   const withDisposition = (headers: Record<string, string>): Record<string, string> => {
     if (downloadFilename) {
@@ -398,6 +521,7 @@ export async function serveDbMediaFile(
       "Content-Length": String(length),
       "Content-Range": `bytes ${range.start}-${range.end}/${size}`,
       "Accept-Ranges": "bytes",
+      ETag: obj.etag,
       "Cache-Control": cacheControl,
     };
     if (request.method === "HEAD") {
@@ -409,10 +533,22 @@ export async function serveDbMediaFile(
     });
   }
 
+  if (!downloadFilename && request.headers.get("if-none-match") === obj.etag) {
+    return new Response(null, {
+      status: 304,
+      headers: {
+        ETag: obj.etag,
+        "Accept-Ranges": "bytes",
+        "Cache-Control": cacheControl,
+      },
+    });
+  }
+
   const headers = withDisposition({
     "Content-Type": contentType,
     "Content-Length": String(size),
     "Accept-Ranges": "bytes",
+    ETag: obj.etag,
     "Cache-Control": cacheControl,
   });
   if (request.method === "HEAD") {

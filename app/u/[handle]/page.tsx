@@ -32,6 +32,8 @@ async function ProfileGate({ params, searchParams }: Pick<PageProps<"/u/[handle]
       profile={state.profile}
       clips={state.clips}
       following={state.following}
+      followsYou={state.followsYou}
+      followsOn={state.followsOn}
       mine={state.mine}
       mediaBase={state.mediaBase}
       signedIn={state.signedIn}

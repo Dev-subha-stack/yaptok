@@ -14,7 +14,7 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return [
       { source: "/@:handle", destination: "/u/:handle" },
-      { source: "/@:handle/:list(followers|following)", destination: "/u/:handle/:list" },
+      { source: "/@:handle/:list(followers|following|friends)", destination: "/u/:handle/:list" },
     ];
   },
   turbopack: {

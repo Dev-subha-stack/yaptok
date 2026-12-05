@@ -60,9 +60,27 @@ export const UserIcon = line(
     <path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5" />
   </>,
 );
-export const HeartIcon = solid(
-  <path d="M12 21s-7.5-4.6-9.6-9.3C.9 8.2 2.8 4.5 6.5 4.5c2.1 0 3.8 1.1 5.5 3.2 1.7-2.1 3.4-3.2 5.5-3.2 3.7 0 5.6 3.7 4.1 7.2C19.5 16.4 12 21 12 21z" />,
-);
+export function HeartIcon({ className, gradient = false }: IconProps & { gradient?: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      fill={gradient ? "url(#yaptok-heart-grad)" : "currentColor"}
+      aria-hidden
+    >
+      {gradient && (
+        <defs>
+          <linearGradient id="yaptok-heart-grad" x1="10%" y1="0%" x2="90%" y2="100%">
+            <stop offset="0%" stopColor="#ff1e56" />
+            <stop offset="52%" stopColor="#ff3b7f" />
+            <stop offset="100%" stopColor="#ff758c" />
+          </linearGradient>
+        </defs>
+      )}
+      <path d="M12 21s-7.5-4.6-9.6-9.3C.9 8.2 2.8 4.5 6.5 4.5c2.1 0 3.8 1.1 5.5 3.2 1.7-2.1 3.4-3.2 5.5-3.2 3.7 0 5.6 3.7 4.1 7.2C19.5 16.4 12 21 12 21z" />
+    </svg>
+  );
+}
 export const CommentIcon = solid(
   <path d="M12 3c5.2 0 9.5 3.6 9.5 8.2s-4.3 8.2-9.5 8.2c-.9 0-1.8-.1-2.6-.3l-4.2 2.2c-.6.3-1.3-.2-1.1-.9l.9-3.6C3.4 15.3 2.5 13.3 2.5 11.2 2.5 6.6 6.8 3 12 3z" />,
 );
@@ -192,6 +210,21 @@ export const EditIcon = line(
   <>
     <path d="M12 20h9" />
     <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+  </>,
+);
+export const PaletteIcon = line(
+  <>
+    <circle cx="13.5" cy="6.5" r=".75" fill="currentColor" />
+    <circle cx="17.5" cy="10.5" r=".75" fill="currentColor" />
+    <circle cx="8.5" cy="7.5" r=".75" fill="currentColor" />
+    <circle cx="6.5" cy="12.5" r=".75" fill="currentColor" />
+    <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.7-.7 1.7-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.7 1.7-1.7h2c3 0 5.4-2.4 5.4-5.4C22 6 17.5 2 12 2z" />
+  </>,
+);
+export const BellOffIcon = line(
+  <>
+    <path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5M17 17H3a3 3 0 0 0 2-2v-3a7 7 0 0 1 .4-2.4" />
+    <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0M2 2l20 20" />
   </>,
 );
 

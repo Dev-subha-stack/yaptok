@@ -15,9 +15,13 @@ async function Conversation({ params }: { params: PageProps<"/messages/[username
   const user = await getCurrentUser();
   if (!(await flagOn("messages", user?.id ?? null)) || !/^[A-Za-z0-9_]{3,24}$/.test(username)) notFound();
   if (!user) redirect(`/login?next=/messages/${username}`);
-  const thread = readThread(await queryDmThread(user.id, username).catch(() => null));
+  const [rawThread, followsOn] = await Promise.all([
+    queryDmThread(user.id, username).catch(() => null),
+    flagOn("follows", user.id),
+  ]);
+  const thread = readThread(rawThread);
   if (!thread) notFound();
-  return <ThreadView person={thread.with} initial={thread.messages} />;
+  return <ThreadView person={thread.with} initial={thread.messages} initialTheme={thread.theme} followsOn={followsOn} />;
 }
 
 /** One conversation. */

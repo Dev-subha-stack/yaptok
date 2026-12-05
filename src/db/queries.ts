@@ -1,11 +1,14 @@
 import { and, asc, desc, eq, ilike, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { db } from "./index.ts";
 import { RpcError, wrapDbError } from "./errors.ts";
+import { invalidateUserCache } from "./users.ts";
+import { invalidateUserCache } from "./users.ts";
 import {
   admins,
   commentLikes,
   comments,
   customEmojis,
+  dmThemes,
   encodeJobs,
   featureFlags,
   follows,
@@ -25,7 +28,8 @@ import {
 import { birthdateProblem, normalizeUsername, usernameProblem } from "@/lib/accounts/validation";
 import { evaluateFlag, isFlagMode, type Flag } from "@/lib/flags-core";
 import { extractShortcodes, extractShortcodesMany, isAllowedGifUrl, type EmojiDictionary } from "@/lib/rich/tokens";
-import { deleteDbMediaKeys } from "@/lib/storage/db-media";
+import { sanitizeChatTheme } from "@/lib/social/chat-theme";
+import { deleteDbMediaKeys, existingDbOrLocalMediaKeys } from "@/lib/storage/db-media";
 import { readR2Config } from "@/lib/upload/env";
 import { cleanHashtags, VIDEO_TYPES } from "@/lib/upload/rules";
 
@@ -129,16 +133,87 @@ async function sanitizeAuthorizedEmojis(authorId: string, text: string): Promise
   });
 }
 
+async function queryFollowRelationMaps(viewerId: string | null, userIds: string[]) {
+  const followingSet = new Set<string>();
+  const followsYouSet = new Set<string>();
+  const unique = [...new Set(userIds.filter((id) => UUID_RE.test(id) && id !== viewerId))];
+  if (!viewerId || unique.length === 0) return { followingSet, followsYouSet };
+
+  const [outRows, inRows] = await Promise.all([
+    db
+      .select({ followeeId: follows.followeeId })
+      .from(follows)
+      .where(and(eq(follows.followerId, viewerId), inArray(follows.followeeId, unique))),
+    db
+      .select({ followerId: follows.followerId })
+      .from(follows)
+      .where(and(eq(follows.followeeId, viewerId), inArray(follows.followerId, unique))),
+  ]);
+  for (const r of outRows) followingSet.add(r.followeeId);
+  for (const r of inRows) followsYouSet.add(r.followerId);
+  return { followingSet, followsYouSet };
+}
+
+type PublicMediaCacheEntry = {
+  ownerId: string;
+  hlsKey: string;
+  status: string;
+  expiresAt: number;
+};
+
+const PUBLIC_MEDIA_CACHE_TTL_MS = 30_000;
+const publicMediaCache = new Map<string, PublicMediaCacheEntry>();
+
+export function invalidateVideoMediaCache(videoId?: string) {
+  if (!videoId) {
+    publicMediaCache.clear();
+    return;
+  }
+  publicMediaCache.delete(videoId.toLowerCase());
+}
+
+export function getCachedPublicVideoMedia(videoId: string): { ownerId: string; hlsKey: string; status: string } | null {
+  if (!UUID_RE.test(videoId)) return null;
+  const key = videoId.toLowerCase();
+  const hit = publicMediaCache.get(key);
+  if (!hit) return null;
+  if (hit.expiresAt <= Date.now()) {
+    publicMediaCache.delete(key);
+    return null;
+  }
+  return { ownerId: hit.ownerId, hlsKey: hit.hlsKey, status: hit.status };
+}
+
+function cachePublicVideoMedia(videoId: string, ownerId: string, hlsKey: string, status: string) {
+  if (publicMediaCache.size >= 500) {
+    const oldest = publicMediaCache.keys().next().value;
+    if (oldest) publicMediaCache.delete(oldest);
+  }
+  publicMediaCache.set(videoId.toLowerCase(), {
+    ownerId,
+    hlsKey,
+    status,
+    expiresAt: Date.now() + PUBLIC_MEDIA_CACHE_TTL_MS,
+  });
+}
+
 async function buildVideoCards(
   videoRows: (typeof videos.$inferSelect)[],
   viewerId: string | null,
+  opts?: { knownOwners?: Map<string, typeof profiles.$inferSelect> },
 ) {
   if (videoRows.length === 0) return [];
   const ownerIds = [...new Set(videoRows.map((v) => v.ownerId))];
+  const missingOwnerIds = opts?.knownOwners
+    ? ownerIds.filter((id) => !opts.knownOwners!.has(id))
+    : ownerIds;
   const videoIds = videoRows.map((v) => v.id);
 
-  const [ownerRows, likeRows, saveRows, followRows, emojiAll] = await Promise.all([
-    db.select().from(profiles).where(inArray(profiles.id, ownerIds)),
+  const checkMedia = !readR2Config();
+  const [ownerRows, likeRows, saveRows, relMaps, emojiAll, availableKeys] = await Promise.all([
+    missingOwnerIds.length > 0
+      ? db.select().from(profiles).where(inArray(profiles.id, missingOwnerIds))
+      : Promise.resolve([] as (typeof profiles.$inferSelect)[]),
     viewerId
       ? db
           .select({ videoId: likes.videoId })
@@ -151,23 +226,27 @@ async function buildVideoCards(
           .from(saves)
           .where(and(eq(saves.userId, viewerId), inArray(saves.videoId, videoIds)))
       : Promise.resolve([]),
-    viewerId
-      ? db
-          .select({ followeeId: follows.followeeId })
-          .from(follows)
-          .where(and(eq(follows.followerId, viewerId), inArray(follows.followeeId, ownerIds)))
-      : Promise.resolve([]),
+    queryFollowRelationMaps(viewerId, ownerIds),
     resolveCustomEmojisMap(videoRows.map((v) => v.caption)),
+    checkMedia
+      ? existingDbOrLocalMediaKeys(videoRows.map((v) => v.hlsKey || v.sourceKey))
+      : Promise.resolve(null),
   ]);
 
-  const ownerMap = new Map(ownerRows.map((o) => [o.id, o]));
+  const ownerMap = new Map<string, typeof profiles.$inferSelect>(opts?.knownOwners ?? []);
+  for (const o of ownerRows) ownerMap.set(o.id, o);
   const likedSet = new Set(likeRows.map((r) => r.videoId));
   const savedSet = new Set(saveRows.map((r) => r.videoId));
-  const followedSet = new Set(followRows.map((r) => r.followeeId));
+  const { followingSet: followedSet, followsYouSet } = relMaps;
 
   return videoRows.flatMap((v) => {
     const owner = ownerMap.get(v.ownerId);
     if (!owner) return [];
+    const mediaKey = (v.hlsKey || v.sourceKey || "").replace(/^\/+/, "");
+    const mediaAvailable = !checkMedia || (mediaKey.length > 0 && availableKeys !== null && availableKeys.has(mediaKey));
+    if (mediaAvailable && v.visibility === "public" && v.status === "ready" && !v.removedAt && !owner.bannedAt && v.hlsKey) {
+      cachePublicVideoMedia(v.id, v.ownerId, v.hlsKey, v.status);
+    }
     return [
       {
         id: v.id,
@@ -192,8 +271,10 @@ async function buildVideoCards(
         author: toAuthorRow(owner),
         liked: likedSet.has(v.id),
         following: followedSet.has(v.ownerId),
+        follows_you: followsYouSet.has(v.ownerId),
         saved: savedSet.has(v.id),
         mine: viewerId !== null && v.ownerId === viewerId,
+        media_available: mediaAvailable,
       },
     ];
   });
@@ -251,7 +332,14 @@ export async function queryFeedPage(
       ];
       if (opts.before) {
         const d = new Date(opts.before);
-        if (!Number.isNaN(d.getTime())) conds.push(lt(videos.publishedAt, d));
+        if (!Number.isNaN(d.getTime())) {
+          if (opts.beforeId && UUID_RE.test(opts.beforeId)) {
+            const cond = or(lt(videos.publishedAt, d), and(eq(videos.publishedAt, d), lt(videos.id, opts.beforeId)));
+            if (cond) conds.push(cond);
+          } else {
+            conds.push(lt(videos.publishedAt, d));
+          }
+        }
       }
       const rows = await db
         .select()
@@ -260,10 +348,11 @@ export async function queryFeedPage(
         .where(and(...conds, isNull(profiles.bannedAt)))
         .orderBy(desc(videos.publishedAt), desc(videos.id))
         .limit(limit);
-      return await buildVideoCards(
+      const cards = await buildVideoCards(
         rows.map((r) => r.videos),
         viewerId,
       );
+      return cards.filter((c) => c.media_available !== false);
     }
 
     const conds = [
@@ -274,7 +363,14 @@ export async function queryFeedPage(
     ];
     if (opts.before) {
       const d = new Date(opts.before);
-      if (!Number.isNaN(d.getTime())) conds.push(lt(videos.publishedAt, d));
+      if (!Number.isNaN(d.getTime())) {
+        if (opts.beforeId && UUID_RE.test(opts.beforeId)) {
+          const cond = or(lt(videos.publishedAt, d), and(eq(videos.publishedAt, d), lt(videos.id, opts.beforeId)));
+          if (cond) conds.push(cond);
+        } else {
+          conds.push(lt(videos.publishedAt, d));
+        }
+      }
     }
     const rows = await db
       .select()
@@ -283,10 +379,63 @@ export async function queryFeedPage(
       .where(and(...conds))
       .orderBy(desc(videos.publishedAt), desc(videos.id))
       .limit(limit);
-    return await buildVideoCards(
+    const cards = await buildVideoCards(
       rows.map((r) => r.videos),
       viewerId,
     );
+    return cards.filter((c) => c.media_available !== false);
+  } catch (error) {
+    return wrapDbError(error);
+  }
+}
+
+export async function queryVideoMediaAccess(viewerId: string | null, videoId: string) {
+  try {
+    if (!UUID_RE.test(videoId)) return null;
+    const normalizedId = videoId.toLowerCase();
+    const cached = getCachedPublicVideoMedia(normalizedId);
+    if (cached) {
+      return {
+        status: cached.status,
+        hls_key: cached.hlsKey,
+        is_owner: viewerId !== null && cached.ownerId === viewerId,
+      };
+    }
+
+    const [row] = await db
+      .select({
+        id: videos.id,
+        ownerId: videos.ownerId,
+        visibility: videos.visibility,
+        status: videos.status,
+        hlsKey: videos.hlsKey,
+        removedAt: videos.removedAt,
+        ownerBannedAt: profiles.bannedAt,
+      })
+      .from(videos)
+      .innerJoin(profiles, eq(videos.ownerId, profiles.id))
+      .where(eq(videos.id, normalizedId))
+      .limit(1);
+
+    if (!row || !row.hlsKey) return null;
+    const isOwner = viewerId !== null && row.ownerId === viewerId;
+    const isPublicReady =
+      row.visibility === "public" && row.status === "ready" && !row.removedAt && !row.ownerBannedAt;
+
+    if (isPublicReady) {
+      cachePublicVideoMedia(row.id, row.ownerId, row.hlsKey, row.status);
+    } else if (!isOwner) {
+      const isAdmin = viewerId
+        ? Boolean((await db.select({ userId: admins.userId }).from(admins).where(eq(admins.userId, viewerId)).limit(1))[0])
+        : false;
+      if (!isAdmin) return null;
+    }
+
+    return {
+      status: row.status,
+      hls_key: row.hlsKey,
+      is_owner: isOwner,
+    };
   } catch (error) {
     return wrapDbError(error);
   }
@@ -305,15 +454,20 @@ export async function queryVideoById(viewerId: string | null, videoId: string) {
     const v = row.videos;
     const owner = row.profiles;
     const isOwner = viewerId !== null && v.ownerId === viewerId;
-    const isAdmin = viewerId
-      ? Boolean((await db.select().from(admins).where(eq(admins.userId, viewerId)).limit(1))[0])
-      : false;
-    if (!isOwner && !isAdmin) {
-      if (v.visibility !== "public" || v.status !== "ready" || v.removedAt || owner.bannedAt) {
-        return null;
-      }
+    const isPublicReady =
+      v.visibility === "public" && v.status === "ready" && !v.removedAt && !owner.bannedAt;
+
+    if (!isOwner && !isPublicReady) {
+      const isAdmin = viewerId
+        ? Boolean((await db.select({ userId: admins.userId }).from(admins).where(eq(admins.userId, viewerId)).limit(1))[0])
+        : false;
+      if (!isAdmin) return null;
     }
-    const [card] = await buildVideoCards([v], viewerId);
+    if (isPublicReady && v.hlsKey) {
+      cachePublicVideoMedia(v.id, v.ownerId, v.hlsKey, v.status);
+    }
+    const knownOwners = new Map([[owner.id, owner]]);
+    const [card] = await buildVideoCards([v], viewerId, { knownOwners });
     return card ?? null;
   } catch (error) {
     return wrapDbError(error);
@@ -331,35 +485,50 @@ export async function queryProfilePage(viewerId: string | null, rawUsername: str
     if (!p) return null;
 
     const mine = viewerId !== null && p.id === viewerId;
-    const [followRow] =
+    const [followRow, reverseFollowRow, videoRows, bioEmojis] = await Promise.all([
       viewerId && !mine
-        ? await db
-            .select()
+        ? db
+            .select({ followerId: follows.followerId })
             .from(follows)
             .where(and(eq(follows.followerId, viewerId), eq(follows.followeeId, p.id)))
             .limit(1)
-        : [];
-
-    const videoRows = await db
-      .select()
-      .from(videos)
-      .where(
-        mine
-          ? eq(videos.ownerId, p.id)
-          : and(
-              eq(videos.ownerId, p.id),
-              eq(videos.visibility, "public"),
-              eq(videos.status, "ready"),
-              isNull(videos.removedAt),
-            ),
-      )
-      .orderBy(desc(videos.createdAt))
-      .limit(60);
-
-    const [cards, bioEmojis] = await Promise.all([
-      buildVideoCards(videoRows, viewerId),
+            .then((r) => r[0] ?? null)
+        : Promise.resolve(null),
+      viewerId && !mine
+        ? db
+            .select({ followerId: follows.followerId })
+            .from(follows)
+            .where(and(eq(follows.followerId, p.id), eq(follows.followeeId, viewerId)))
+            .limit(1)
+            .then((r) => r[0] ?? null)
+        : Promise.resolve(null),
+      db
+        .select()
+        .from(videos)
+        .where(
+          mine
+            ? eq(videos.ownerId, p.id)
+            : and(
+                eq(videos.ownerId, p.id),
+                eq(videos.visibility, "public"),
+                eq(videos.status, "ready"),
+                isNull(videos.removedAt),
+              ),
+        )
+        .orderBy(desc(videos.createdAt))
+        .limit(60),
       resolveCustomEmojisMap([p.bio]),
     ]);
+
+    const knownOwners = new Map([[p.id, p]]);
+    const cards = await buildVideoCards(videoRows, viewerId, { knownOwners });
+    if (!p.bannedAt) {
+      for (const v of videoRows) {
+        if (v.visibility === "public" && v.status === "ready" && !v.removedAt && v.hlsKey) {
+          cachePublicVideoMedia(v.id, v.ownerId, v.hlsKey, v.status);
+        }
+      }
+    }
     return {
       profile: {
         ...toAuthorRow(p),
@@ -371,8 +540,9 @@ export async function queryProfilePage(viewerId: string | null, rawUsername: str
         video_count: p.videoCount,
         like_count: p.likeCount,
       },
-      videos: cards,
+      videos: mine ? cards : cards.filter((c) => c.media_available !== false),
       following: Boolean(followRow),
+      follows_you: Boolean(reverseFollowRow),
       mine,
     };
   } catch (error) {
@@ -400,10 +570,11 @@ export async function queryMyClips(viewerId: string | null, kind: "liked" | "sav
       )
       .orderBy(desc(table.createdAt))
       .limit(60);
-    return await buildVideoCards(
+    const cards = await buildVideoCards(
       rows.map((r) => r.video),
       viewerId,
     );
+    return cards.filter((c) => c.media_available !== false);
   } catch (error) {
     return wrapDbError(error);
   }
@@ -412,7 +583,7 @@ export async function queryMyClips(viewerId: string | null, kind: "liked" | "sav
 export async function queryFollowList(
   viewerId: string | null,
   rawUsername: string,
-  kind: "followers" | "following",
+  kind: "followers" | "following" | "friends",
   limit = 50,
 ) {
   try {
@@ -422,29 +593,56 @@ export async function queryFollowList(
     if (!target || target.bannedAt) return null;
 
     const maxRows = Math.min(Math.max(1, Number(limit) || 50), 100);
-    const rows =
-      kind === "followers"
-        ? await db
-            .select({ profile: profiles })
-            .from(follows)
-            .innerJoin(profiles, eq(follows.followerId, profiles.id))
-            .where(and(eq(follows.followeeId, target.id), isNull(profiles.bannedAt)))
-            .orderBy(desc(follows.createdAt))
-            .limit(maxRows)
-        : await db
-            .select({ profile: profiles })
-            .from(follows)
-            .innerJoin(profiles, eq(follows.followeeId, profiles.id))
-            .where(and(eq(follows.followerId, target.id), isNull(profiles.bannedAt)))
-            .orderBy(desc(follows.createdAt))
-            .limit(maxRows);
+    let listProfiles: (typeof profiles.$inferSelect)[] = [];
+    if (kind === "friends") {
+      const [outRows, inRows] = await Promise.all([
+        db.select({ id: follows.followeeId }).from(follows).where(eq(follows.followerId, target.id)),
+        db.select({ id: follows.followerId }).from(follows).where(eq(follows.followeeId, target.id)),
+      ]);
+      const inSet = new Set(inRows.map((r) => r.id));
+      const mutualIds = outRows.map((r) => r.id).filter((id) => inSet.has(id));
+      if (mutualIds.length > 0) {
+        listProfiles = await db
+          .select()
+          .from(profiles)
+          .where(and(inArray(profiles.id, mutualIds), isNull(profiles.bannedAt)))
+          .orderBy(desc(profiles.followerCount))
+          .limit(maxRows);
+      }
+    } else {
+      const rows =
+        kind === "followers"
+          ? await db
+              .select({ profile: profiles })
+              .from(follows)
+              .innerJoin(profiles, eq(follows.followerId, profiles.id))
+              .where(and(eq(follows.followeeId, target.id), isNull(profiles.bannedAt)))
+              .orderBy(desc(follows.createdAt))
+              .limit(maxRows)
+          : await db
+              .select({ profile: profiles })
+              .from(follows)
+              .innerJoin(profiles, eq(follows.followeeId, profiles.id))
+              .where(and(eq(follows.followerId, target.id), isNull(profiles.bannedAt)))
+              .orderBy(desc(follows.createdAt))
+              .limit(maxRows);
+      listProfiles = rows.map((r) => r.profile);
+    }
+
+    const { followingSet, followsYouSet } = await queryFollowRelationMaps(
+      viewerId,
+      listProfiles.map((p) => p.id),
+    );
 
     return {
       username: target.username,
-      people: rows.map((r) => ({
-        ...toAuthorRow(r.profile),
-        follower_count: r.profile.followerCount,
-        video_count: r.profile.videoCount,
+      people: listProfiles.map((p) => ({
+        ...toAuthorRow(p),
+        follower_count: p.followerCount,
+        video_count: p.videoCount,
+        following: followingSet.has(p.id),
+        follows_you: followsYouSet.has(p.id),
+        mine: viewerId !== null && p.id === viewerId,
       })),
     };
   } catch (error) {
@@ -456,6 +654,7 @@ export async function queryHashtagPage(viewerId: string | null, rawTag: string) 
   try {
     const tag = rawTag.replace(/^#+/, "").toLowerCase();
     if (!/^[a-z0-9_]{1,30}$/.test(tag)) return null;
+    const tagPattern = `(^|[^A-Za-z0-9_])#${tag}([^A-Za-z0-9_]|$)`;
     const rows = await db
       .select({ video: videos })
       .from(videos)
@@ -466,20 +665,30 @@ export async function queryHashtagPage(viewerId: string | null, rawTag: string) 
           eq(videos.status, "ready"),
           isNull(videos.removedAt),
           isNull(profiles.bannedAt),
-          sql`${tag} = ANY(${videos.hashtags})`,
+          sql`(
+            ${tag} = ANY(${videos.hashtags})
+            OR ${videos.caption} ~* ${tagPattern}
+            OR EXISTS (
+              SELECT 1 FROM comments c
+              WHERE c.video_id = ${videos.id}
+                AND c.removed_at IS NULL
+                AND c.body ~* ${tagPattern}
+            )
+          )`,
         ),
       )
       .orderBy(desc(videos.publishedAt), desc(videos.id))
       .limit(60);
 
-    const cards = await buildVideoCards(
+    const allCards = await buildVideoCards(
       rows.map((r) => r.video),
       viewerId,
     );
-    const viewCount = rows.reduce((sum, r) => sum + Number(r.video.viewCount || 0), 0);
+    const cards = allCards.filter((c) => c.media_available !== false);
+    const viewCount = cards.reduce((sum, c) => sum + Number(c.view_count || 0), 0);
     return {
       tag,
-      clip_count: rows.length,
+      clip_count: cards.length,
       view_count: viewCount,
       videos: cards,
     };
@@ -531,21 +740,32 @@ export async function querySearchAll(viewerId: string | null, rawQ: string) {
       }
     }
 
+    const [searchCards, relMaps] = await Promise.all([
+      buildVideoCards(
+        videoRows.map((r) => r.video),
+        viewerId,
+      ).then((cards) => cards.filter((c) => c.media_available !== false)),
+      queryFollowRelationMaps(
+        viewerId,
+        peopleRows.map((p) => p.id),
+      ),
+    ]);
+
     return {
       q,
       people: peopleRows.map((p) => ({
         ...toAuthorRow(p),
         follower_count: p.followerCount,
         video_count: p.videoCount,
+        following: relMaps.followingSet.has(p.id),
+        follows_you: relMaps.followsYouSet.has(p.id),
+        mine: viewerId !== null && p.id === viewerId,
       })),
       tags: [...tagCounts.entries()]
         .sort((a, b) => b[1] - a[1])
         .slice(0, 12)
         .map(([tag, clips]) => ({ tag, clips })),
-      clips: await buildVideoCards(
-        videoRows.map((r) => r.video),
-        viewerId,
-      ),
+      clips: searchCards,
     };
   } catch (error) {
     return wrapDbError(error);
@@ -584,6 +804,17 @@ export async function queryDiscoverPage(viewerId: string | null) {
       }
     }
 
+    const [discoverCards, relMaps] = await Promise.all([
+      buildVideoCards(
+        clipRows.map((r) => r.video),
+        viewerId,
+      ).then((cards) => cards.filter((c) => c.media_available !== false)),
+      queryFollowRelationMaps(
+        viewerId,
+        creatorRows.map((p) => p.id),
+      ),
+    ]);
+
     return {
       tags: [...tagCounts.entries()]
         .sort((a, b) => b[1] - a[1])
@@ -593,12 +824,52 @@ export async function queryDiscoverPage(viewerId: string | null) {
         ...toAuthorRow(p),
         follower_count: p.followerCount,
         video_count: p.videoCount,
+        following: relMaps.followingSet.has(p.id),
+        follows_you: relMaps.followsYouSet.has(p.id),
+        mine: viewerId !== null && p.id === viewerId,
       })),
-      clips: await buildVideoCards(
-        clipRows.map((r) => r.video),
-        viewerId,
-      ),
+      clips: discoverCards,
     };
+  } catch (error) {
+    return wrapDbError(error);
+  }
+}
+
+export async function querySuggestedCreators(viewerId: string | null, limit = 12) {
+  try {
+    if (!viewerId) return [];
+    const maxRows = Math.min(Math.max(1, Number(limit) || 12), 24);
+    const [followingRows, followerRows, candidateRows] = await Promise.all([
+      db.select({ id: follows.followeeId }).from(follows).where(eq(follows.followerId, viewerId)),
+      db.select({ id: follows.followerId }).from(follows).where(eq(follows.followeeId, viewerId)),
+      db
+        .select()
+        .from(profiles)
+        .where(and(isNull(profiles.bannedAt), eq(profiles.onboarded, true), ne(profiles.id, viewerId)))
+        .orderBy(desc(profiles.videoCount), desc(profiles.followerCount))
+        .limit(maxRows * 3),
+    ]);
+    const followingSet = new Set(followingRows.map((r) => r.id));
+    const followsYouSet = new Set(followerRows.map((r) => r.id));
+
+    return candidateRows
+      .filter((p) => !followingSet.has(p.id))
+      .sort((a, b) => {
+        const aFollows = followsYouSet.has(a.id) ? 1 : 0;
+        const bFollows = followsYouSet.has(b.id) ? 1 : 0;
+        if (aFollows !== bFollows) return bFollows - aFollows;
+        if (a.videoCount !== b.videoCount) return b.videoCount - a.videoCount;
+        return b.followerCount - a.followerCount;
+      })
+      .slice(0, maxRows)
+      .map((p) => ({
+        ...toAuthorRow(p),
+        follower_count: p.followerCount,
+        video_count: p.videoCount,
+        following: false,
+        follows_you: followsYouSet.has(p.id),
+        mine: false,
+      }));
   } catch (error) {
     return wrapDbError(error);
   }
@@ -632,9 +903,11 @@ export async function queryVideoComments(viewerId: string | null, videoId: strin
       for (const l of liked) likedSet.add(l.commentId);
     }
 
-    const [videoRow, emojiAll] = await Promise.all([
+    const authorIds = [...new Set(rows.map((r) => r.comment.authorId))];
+    const [videoRow, emojiAll, relMaps] = await Promise.all([
       db.select({ ownerId: videos.ownerId }).from(videos).where(eq(videos.id, videoId)).limit(1).then((r) => r[0]),
       resolveCustomEmojisMap(rows.map((r) => r.comment.body)),
+      queryFollowRelationMaps(viewerId, authorIds),
     ]);
 
     return rows.map((r) => ({
@@ -648,6 +921,9 @@ export async function queryVideoComments(viewerId: string | null, videoId: strin
       reply_count: r.comment.replyCount,
       liked: likedSet.has(r.comment.id),
       author: toAuthorRow(r.author),
+      author_following: relMaps.followingSet.has(r.comment.authorId),
+      author_follows_you: relMaps.followsYouSet.has(r.comment.authorId),
+      is_self: viewerId !== null && r.comment.authorId === viewerId,
       mine: viewerId !== null && (r.comment.authorId === viewerId || videoRow?.ownerId === viewerId),
     }));
   } catch (error) {
@@ -681,7 +957,11 @@ export async function queryCommentReplies(viewerId: string | null, commentId: st
         .where(and(eq(commentLikes.userId, viewerId), inArray(commentLikes.commentId, ids)));
       for (const l of liked) likedSet.add(l.commentId);
     }
-    const emojiAll = await resolveCustomEmojisMap(rows.map((r) => r.comment.body));
+    const authorIds = [...new Set(rows.map((r) => r.comment.authorId))];
+    const [emojiAll, relMaps] = await Promise.all([
+      resolveCustomEmojisMap(rows.map((r) => r.comment.body)),
+      queryFollowRelationMaps(viewerId, authorIds),
+    ]);
 
     return rows.map((r) => ({
       id: r.comment.id,
@@ -694,6 +974,9 @@ export async function queryCommentReplies(viewerId: string | null, commentId: st
       reply_count: r.comment.replyCount,
       liked: likedSet.has(r.comment.id),
       author: toAuthorRow(r.author),
+      author_following: relMaps.followingSet.has(r.comment.authorId),
+      author_follows_you: relMaps.followsYouSet.has(r.comment.authorId),
+      is_self: viewerId !== null && r.comment.authorId === viewerId,
       mine: viewerId !== null && r.comment.authorId === viewerId,
     }));
   } catch (error) {
@@ -979,12 +1262,19 @@ export async function toggleFollow(viewerId: string | null, targetUserId: string
             .where(eq(profiles.id, targetUserId));
         }
       }
-      const [updated] = await tx
-        .select({ followerCount: profiles.followerCount })
-        .from(profiles)
-        .where(eq(profiles.id, targetUserId))
-        .limit(1);
-      return { following: on, follower_count: updated?.followerCount ?? 0 };
+      const [[updated], [reverseFollow]] = await Promise.all([
+        tx
+          .select({ followerCount: profiles.followerCount })
+          .from(profiles)
+          .where(eq(profiles.id, targetUserId))
+          .limit(1),
+        tx
+          .select({ followerId: follows.followerId })
+          .from(follows)
+          .where(and(eq(follows.followerId, targetUserId), eq(follows.followeeId, me.id)))
+          .limit(1),
+      ]);
+      return { following: on, follower_count: updated?.followerCount ?? 0, follows_you: Boolean(reverseFollow) };
     });
   } catch (error) {
     return wrapDbError(error);
@@ -1162,12 +1452,18 @@ export async function queryInboxPage(viewerId: string | null) {
       .orderBy(desc(notifications.createdAt))
       .limit(60);
 
+    const { followingSet } = await queryFollowRelationMaps(
+      viewerId,
+      rows.map((r) => r.actor.id),
+    );
+
     return rows.map((r) => ({
       id: r.notice.id,
       kind: r.notice.kind,
       created_at: iso(r.notice.createdAt),
       unread: !r.notice.readAt,
       actor: toAuthorRow(r.actor),
+      actor_following: followingSet.has(r.actor.id),
       video: r.video ? { id: r.video.id, caption: r.video.caption, thumbnail_url: r.video.thumbnailUrl } : null,
       comment: r.comment?.body ?? null,
     }));
@@ -1296,9 +1592,14 @@ export async function queryDmThreads(viewerId: string | null, limit = 40) {
     const profileMap = new Map(partnerProfiles.map((p) => [p.id, p]));
 
     const videoOwnerIds = [...new Set(rows.map((r) => r.video?.ownerId).filter((x): x is string => Boolean(x)))];
-    const videoOwners = videoOwnerIds.length
-      ? await db.select().from(profiles).where(inArray(profiles.id, videoOwnerIds))
+    const checkMedia = !readR2Config();
+    const dmVideoKeys = checkMedia
+      ? [...new Set(rows.map((r) => r.video?.hlsKey || r.video?.sourceKey).filter((x): x is string => Boolean(x)))]
       : [];
+    const [videoOwners, availableDmKeys] = await Promise.all([
+      videoOwnerIds.length ? db.select().from(profiles).where(inArray(profiles.id, videoOwnerIds)) : Promise.resolve([]),
+      dmVideoKeys.length ? existingDbOrLocalMediaKeys(dmVideoKeys) : Promise.resolve(null),
+    ]);
     const ownerMap = new Map(videoOwners.map((p) => [p.id, p]));
 
     return limitedIds.flatMap((pid) => {
@@ -1308,6 +1609,8 @@ export async function queryDmThreads(viewerId: string | null, limit = 40) {
       const m = info.last.msg;
       const v = info.last.video && !info.last.video.removedAt ? info.last.video : null;
       const owner = v ? ownerMap.get(v.ownerId) : undefined;
+      const vKey = v ? (v.hlsKey || v.sourceKey || "").replace(/^\/+/, "") : "";
+      const vHasMedia = !checkMedia || (vKey.length > 0 && availableDmKeys !== null && availableDmKeys.has(vKey));
       return [
         {
           with: { ...toAuthorRow(person), follower_count: person.followerCount, video_count: person.videoCount },
@@ -1323,7 +1626,7 @@ export async function queryDmThreads(viewerId: string | null, limit = 40) {
                   id: v.id,
                   caption: v.caption,
                   thumbnail_url: v.thumbnailUrl,
-                  media_url: dmVideoMediaUrl(v),
+                  media_url: vHasMedia ? dmVideoMediaUrl(v) : null,
                   username: owner?.username ?? "",
                   display_name: (owner?.displayName || owner?.username) ?? "",
                   avatar_url: owner?.avatarUrl ?? null,
@@ -1385,7 +1688,12 @@ export async function queryDmThread(viewerId: string | null, rawUsername: string
     const replyIds = [...new Set(rows.map((r) => r.msg.replyToId).filter((x): x is number => typeof x === "number" && x > 0))];
     const videoOwnerIds = [...new Set(rows.map((r) => r.video?.ownerId).filter((x): x is string => Boolean(x)))];
 
-    const [videoOwners, replyRows, reactionsMap, meRows] = await Promise.all([
+    const checkMedia = !readR2Config();
+    const dmVideoKeys = checkMedia
+      ? [...new Set(rows.map((r) => r.video?.hlsKey || r.video?.sourceKey).filter((x): x is string => Boolean(x)))]
+      : [];
+
+    const [videoOwners, replyRows, reactionsMap, meRows, availableDmKeys, relMaps, threadThemeRows] = await Promise.all([
       videoOwnerIds.length ? db.select().from(profiles).where(inArray(profiles.id, videoOwnerIds)) : Promise.resolve([]),
       replyIds.length
         ? db
@@ -1402,10 +1710,18 @@ export async function queryDmThread(viewerId: string | null, rawUsername: string
             )
         : Promise.resolve([]),
       queryMessageReactionsMap(viewerId, msgIds),
-      db.select({ username: profiles.username }).from(profiles).where(eq(profiles.id, viewerId)).limit(1),
+      db.select({ username: profiles.username, chatTheme: profiles.chatTheme }).from(profiles).where(eq(profiles.id, viewerId)).limit(1),
+      dmVideoKeys.length ? existingDbOrLocalMediaKeys(dmVideoKeys) : Promise.resolve(null),
+      queryFollowRelationMaps(viewerId, [person.id]),
+      db
+        .select({ theme: dmThemes.theme })
+        .from(dmThemes)
+        .where(and(eq(dmThemes.userId, viewerId), eq(dmThemes.partnerId, person.id)))
+        .limit(1),
     ]);
 
     const myUsername = meRows[0]?.username ?? "";
+    const resolvedTheme = sanitizeChatTheme(threadThemeRows[0]?.theme ?? meRows[0]?.chatTheme ?? null);
     const emojiAll = await resolveCustomEmojisMap([
       ...rows.map((r) => r.msg.body),
       ...replyRows.map((p) => (p.deletedAt ? "" : p.body)),
@@ -1414,10 +1730,19 @@ export async function queryDmThread(viewerId: string | null, rawUsername: string
     const replyMap = new Map(replyRows.map((p) => [p.id, p]));
 
     return {
-      with: { ...toAuthorRow(person), follower_count: person.followerCount, video_count: person.videoCount },
+      with: {
+        ...toAuthorRow(person),
+        follower_count: person.followerCount,
+        video_count: person.videoCount,
+        following: relMaps.followingSet.has(person.id),
+        follows_you: relMaps.followsYouSet.has(person.id),
+      },
+      theme: resolvedTheme,
       messages: rows.map((r) => {
         const v = r.video && !r.video.removedAt ? r.video : null;
         const owner = v ? ownerMap.get(v.ownerId) : undefined;
+        const vKey = v ? (v.hlsKey || v.sourceKey || "").replace(/^\/+/, "") : "";
+        const vHasMedia = !checkMedia || (vKey.length > 0 && availableDmKeys !== null && availableDmKeys.has(vKey));
         const parent = r.msg.replyToId ? replyMap.get(r.msg.replyToId) : undefined;
         const replyTo = parent
           ? parent.deletedAt
@@ -1455,7 +1780,7 @@ export async function queryDmThread(viewerId: string | null, rawUsername: string
                 id: v.id,
                 caption: v.caption,
                 thumbnail_url: v.thumbnailUrl,
-                media_url: dmVideoMediaUrl(v),
+                media_url: vHasMedia ? dmVideoMediaUrl(v) : null,
                 username: owner?.username ?? "",
                 display_name: (owner?.displayName || owner?.username) ?? "",
                 avatar_url: owner?.avatarUrl ?? null,
@@ -1703,6 +2028,47 @@ export async function reactMessage(viewerId: string | null, messageId: number, r
   }
 }
 
+export async function setChatTheme(
+  viewerId: string | null,
+  partnerId: string | null,
+  rawTheme: unknown,
+  scope: "thread" | "global" = "thread",
+) {
+  try {
+    const me = await requireActiveProfile(viewerId);
+    if (!(await isFlagEnabled("messages", me.id))) throw new RpcError("messages_off");
+    const clean = sanitizeChatTheme(rawTheme);
+
+    if (scope === "global") {
+      await db.update(profiles).set({ chatTheme: clean }).where(eq(profiles.id, me.id));
+      if (partnerId && UUID_RE.test(partnerId)) {
+        await db.delete(dmThemes).where(and(eq(dmThemes.userId, me.id), eq(dmThemes.partnerId, partnerId)));
+      }
+      return { theme: clean, scope: "global" as const };
+    }
+
+    if (!partnerId || !UUID_RE.test(partnerId) || partnerId === me.id) {
+      throw new RpcError("not_found");
+    }
+
+    if (!clean) {
+      await db.delete(dmThemes).where(and(eq(dmThemes.userId, me.id), eq(dmThemes.partnerId, partnerId)));
+    } else {
+      await db
+        .insert(dmThemes)
+        .values({ userId: me.id, partnerId, theme: clean })
+        .onConflictDoUpdate({
+          target: [dmThemes.userId, dmThemes.partnerId],
+          set: { theme: clean, updatedAt: new Date() },
+        });
+    }
+
+    return { theme: clean, scope: "thread" as const };
+  } catch (error) {
+    return wrapDbError(error);
+  }
+}
+
 export async function usernameAvailable(rawName: string, currentUserId?: string | null) {
   try {
     const clean = normalizeUsername(rawName);
@@ -1746,6 +2112,7 @@ export async function completeSignup(userId: string | null, rawUsername: string,
       })
       .where(eq(profiles.id, me.id));
 
+    invalidateUserCache(me.id);
     return { ok: true };
   } catch (error) {
     return wrapDbError(error);
@@ -1779,6 +2146,7 @@ export async function updateProfile(
       })
       .where(eq(profiles.id, me.id));
 
+    invalidateUserCache(me.id);
     return { ok: true };
   } catch (error) {
     return wrapDbError(error);
@@ -1789,6 +2157,8 @@ export async function deleteAccount(userId: string | null) {
   try {
     if (!userId) throw new RpcError("not_signed_in");
     await db.delete(users).where(eq(users.id, userId));
+    invalidateUserCache(userId);
+    invalidateVideoMediaCache();
     return { ok: true };
   } catch (error) {
     return wrapDbError(error);
@@ -1810,6 +2180,7 @@ export async function deleteVideo(userId: string | null, videoId: string) {
           .where(eq(profiles.id, me.id));
       }
     });
+    invalidateVideoMediaCache(videoId);
     if (!readR2Config()) {
       await deleteDbMediaKeys([v.sourceKey, v.hlsKey]);
     }
@@ -1817,6 +2188,15 @@ export async function deleteVideo(userId: string | null, videoId: string) {
   } catch (error) {
     return wrapDbError(error);
   }
+}
+
+function cleanThumbnailUrl(raw: string | null | undefined, userId: string): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (trimmed.length > 300 || trimmed.includes("..") || trimmed.includes("\0")) return null;
+  const expectedPrefix = `/api/assets/posters/${userId}/`;
+  if (!trimmed.startsWith(expectedPrefix)) return null;
+  return /\.(webp|jpe?g|png)$/i.test(trimmed) ? trimmed : null;
 }
 
 export async function createUploadRecord(
@@ -1829,6 +2209,7 @@ export async function createUploadRecord(
     durationS: number | null;
     coverAt: number | null;
     visibility: "public" | "private";
+    thumbnailUrl?: string | null;
   },
 ) {
   try {
@@ -1842,6 +2223,7 @@ export async function createUploadRecord(
     if (!ext) return { error: "bad_type" };
 
     const cleanCaption = await sanitizeAuthorizedEmojis(me.id, clip.caption.trim().slice(0, 300));
+    const thumbnailUrl = cleanThumbnailUrl(clip.thumbnailUrl, me.id);
 
     const [created] = await db
       .insert(videos)
@@ -1855,6 +2237,7 @@ export async function createUploadRecord(
         sourceMime: clip.mime,
         durationS: clip.durationS,
         coverAt: clip.coverAt,
+        thumbnailUrl,
       })
       .returning({ id: videos.id });
 
@@ -1934,6 +2317,7 @@ export async function finishUploadRecord(id: string) {
           .onConflictDoNothing();
       }
     });
+    invalidateVideoMediaCache(id);
     return null;
   } catch (error) {
     return wrapDbError(error);

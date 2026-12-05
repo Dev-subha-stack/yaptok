@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { readMutedPref } from "@/lib/feed/gestures";
+import { readNotificationSoundsPref, saveNotificationSoundsPref } from "@/lib/sound";
 import { applyTheme, readTheme, type Theme } from "@/lib/theme";
 
 const SOUND_KEY = "yaptok-sound";
@@ -10,12 +11,16 @@ type UiState = {
   muted: boolean;
   /** True when the browser blocked unmuted autoplay prior to first user interaction. */
   autoplayBlocked: boolean;
+  /** Whether notification sounds play for incoming DMs and inbox activity. */
+  notifySounds: boolean;
   syncTheme: () => void;
   setTheme: (theme: Theme) => void;
   /** The person's choice: remembered on this device for the next visit. */
   setMuted: (muted: boolean) => void;
   /** Reads the remembered choice. Called once when the feed shows. */
   syncSound: () => void;
+  syncNotifySounds: () => void;
+  setNotifySounds: (enabled: boolean) => void;
   /** The browser refused sound without a tap: mute temporarily without overwriting user preference. */
   soundBlocked: () => void;
   /** Re-enables sound automatically on the user's first gesture after browser autoplay block. */
@@ -35,6 +40,7 @@ export const useUi = create<UiState>((set) => ({
   theme: "dark",
   muted: false,
   autoplayBlocked: false,
+  notifySounds: true,
   syncTheme: () => set({ theme: readTheme() }),
   setTheme: (theme) => {
     applyTheme(theme);
@@ -54,6 +60,13 @@ export const useUi = create<UiState>((set) => ({
     } catch {
       // Storage blocked: stay unmuted by default.
     }
+  },
+  syncNotifySounds: () => {
+    set({ notifySounds: readNotificationSoundsPref() });
+  },
+  setNotifySounds: (notifySounds) => {
+    saveNotificationSoundsPref(notifySounds);
+    set({ notifySounds });
   },
   soundBlocked: () => set({ muted: true, autoplayBlocked: true }),
   resumeUnmuted: () => set({ muted: false, autoplayBlocked: false }),

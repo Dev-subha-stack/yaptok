@@ -31,11 +31,13 @@ export function Feed({
   initial,
   mediaBase,
   signedIn,
+  followsOn = false,
   source = "feed_page",
 }: {
   initial: Clip[];
   mediaBase: string | null;
   signedIn: boolean;
+  followsOn?: boolean;
   /** The database function the next pages come from. */
   source?: "feed_page" | "following_page";
 }) {
@@ -197,6 +199,7 @@ export function Feed({
                 muted={muted}
                 mediaBase={mediaBase}
                 signedIn={signedIn}
+                followsOn={followsOn}
                 playerRef={mode === "active" ? playerRef : undefined}
                 onToggleMute={() => setMuted(!muted)}
               />

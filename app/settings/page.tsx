@@ -28,13 +28,15 @@ async function SettingsGate() {
   }
   const user = state.user;
   if (!user) redirect("/login?next=/settings");
+  const displayEmail =
+    user.email && user.email.endsWith("@yapin.oauth.local")
+      ? `Signed in with Yapin' (@${user.username})`
+      : user.email && !user.email.endsWith("@firebase.local")
+        ? `Signed in as ${user.email}`
+        : null;
   return (
     <>
-      {user.email && (
-        <p className="text-[14px] text-text-2">
-          Signed in as <span className="text-text">{user.email}</span>
-        </p>
-      )}
+      {displayEmail && <p className="text-[14px] text-text-2">{displayEmail}</p>}
       <SettingsForm
         profile={{
           id: user.id,

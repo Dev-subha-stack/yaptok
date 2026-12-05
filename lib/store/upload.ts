@@ -2,9 +2,12 @@
 
 import { create } from "zustand";
 import { STATUS_POLL_MS, processingLine, type LiveStatus } from "@/lib/processing/status";
+import { CompressionCancelled, compressVideoFile, extractPosterThumbnail } from "@/lib/upload/compress";
+import type { CompressPresetId } from "@/lib/upload/compress-rules";
 import { SpeedMeter, UploadCancelled, uploadParts, xhrPutPart, type SignedPart } from "@/lib/upload/parts";
 import {
   DEFAULT_LIMITS,
+  MAX_UPLOAD_BYTES,
   fileProblemCode,
   parseHashtags,
   uploadErrorText,
@@ -17,18 +20,28 @@ import { getMemoryToken, setMemoryToken } from "@/src/lib/client-token.ts";
 
 /**
  * Where an upload is:
- *   idle        nothing picked
- *   editing     a clip is picked: caption, hashtags, cover frame
- *   signing     asking the server for the part URLs
- *   uploading   the parts are going to storage
- *   finishing   joining the parts
- *   processing  the encoder has it (or it waits in the queue)
- *   live        ready: it is in the feed
- *   failed      see `error`
+ *   idle         nothing picked
+ *   editing      a clip is picked: caption, hashtags, cover frame, compression preset
+ *   compressing  browser is finishing client-side compression before upload
+ *   signing      asking the server for the part URLs
+ *   uploading    the parts are going to storage
+ *   finishing    joining the parts
+ *   processing   the encoder has it (or it waits in the queue)
+ *   live         ready: it is in the feed
+ *   failed       see `error`
  */
-export type UploadPhase = "idle" | "editing" | "signing" | "uploading" | "finishing" | "processing" | "live" | "failed";
+export type UploadPhase =
+  | "idle"
+  | "editing"
+  | "compressing"
+  | "signing"
+  | "uploading"
+  | "finishing"
+  | "processing"
+  | "live"
+  | "failed";
 
-type SignResponse = { videoId: string; uploadId: string; parts: SignedPart[] };
+type SignResponse = { videoId: string; uploadId: string; partSize?: number; parts: SignedPart[] };
 
 type UploadState = {
   phase: UploadPhase;
@@ -41,6 +54,13 @@ type UploadState = {
   hashtagsText: string;
   coverAt: number;
   visibility: Visibility;
+  preset: CompressPresetId;
+  compressState: "idle" | "running" | "done";
+  compressProgress: number;
+  originalBytes: number;
+  compressedBytes: number | null;
+  savedPercent: number;
+  compressNote: string | null;
   total: number;
   sent: number;
   speed: number;
@@ -54,6 +74,7 @@ type UploadState = {
   notice: string | null;
   limits: UploadLimits;
   choose: (file: File, limits: UploadLimits) => void;
+  setPreset: (preset: CompressPresetId) => void;
   /** The preview read the clip's length. Too long: back to idle with the reason. */
   setDuration: (seconds: number) => void;
   edit: (change: Partial<Pick<UploadState, "caption" | "hashtagsText" | "coverAt" | "visibility">>) => void;
@@ -62,8 +83,12 @@ type UploadState = {
   reset: () => void;
 };
 
-// The running upload lives outside the store: it is not something to render.
-let file: File | null = null;
+let rawFile: File | null = null;
+let compressedFile: File | null = null;
+let compressedForPreset: CompressPresetId | null = null;
+let compressRunId = 0;
+let compressAbort: AbortController | null = null;
+let compressPromise: Promise<File> | null = null;
 let running: { controller: AbortController; videoId: string | null; uploadId: string | null } | null = null;
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -101,6 +126,28 @@ async function postJson<T>(path: string, body: unknown, signal?: AbortSignal): P
   const json = (await res.json().catch(() => ({}))) as T & { error?: string; message?: string };
   if (!res.ok) throw new Error(json.message || uploadErrorText(json.error));
   return json;
+}
+
+async function uploadPosterAsset(videoFile: File, coverAt: number, signal?: AbortSignal): Promise<string | null> {
+  try {
+    const poster = await extractPosterThumbnail(videoFile, coverAt);
+    if (!poster || signal?.aborted) return null;
+    const form = new FormData();
+    form.set("kind", "poster");
+    form.set("file", poster);
+    const res = await fetch("/api/assets", {
+      method: "POST",
+      credentials: "include",
+      headers: await authHeaders(),
+      body: form,
+      signal,
+    });
+    if (!res.ok) return null;
+    const json = (await res.json().catch(() => null)) as { posterUrl?: string } | null;
+    return typeof json?.posterUrl === "string" ? json.posterUrl : null;
+  } catch {
+    return null;
+  }
 }
 
 function parsePartNumber(url: string): number {
@@ -161,6 +208,13 @@ function blank() {
     hashtagsText: "",
     coverAt: 0,
     visibility: "public" as Visibility,
+    preset: "balanced" as CompressPresetId,
+    compressState: "idle" as "idle" | "running" | "done",
+    compressProgress: 0,
+    originalBytes: 0,
+    compressedBytes: null as number | null,
+    savedPercent: 0,
+    compressNote: null as string | null,
     total: 0,
     sent: 0,
     speed: 0,
@@ -172,12 +226,100 @@ function blank() {
   };
 }
 
+function stopCompression() {
+  compressRunId += 1;
+  compressAbort?.abort();
+  compressAbort = null;
+  compressPromise = null;
+}
+
 function dropFile(previewUrl: string | null) {
+  stopCompression();
   if (previewUrl) URL.revokeObjectURL(previewUrl);
-  file = null;
+  rawFile = null;
+  compressedFile = null;
+  compressedForPreset = null;
 }
 
 export const useUpload = create<UploadState>((set, get) => {
+  function startCompression(sourceFile: File, preset: CompressPresetId): Promise<File> {
+    stopCompression();
+
+    if (preset === "original") {
+      compressedFile = sourceFile;
+      compressedForPreset = preset;
+      set({
+        compressState: "done",
+        compressProgress: 100,
+        compressedBytes: sourceFile.size,
+        savedPercent: 0,
+        compressNote: null,
+        total: sourceFile.size,
+      });
+      return Promise.resolve(sourceFile);
+    }
+
+    const runId = compressRunId;
+    const controller = new AbortController();
+    compressAbort = controller;
+    compressedFile = null;
+    compressedForPreset = null;
+
+    set({
+      compressState: "running",
+      compressProgress: 1,
+      compressedBytes: null,
+      savedPercent: 0,
+      compressNote: null,
+    });
+
+    const promise = compressVideoFile(sourceFile, preset, {
+      signal: controller.signal,
+      onProgress: (pct) => {
+        if (compressRunId !== runId) return;
+        set({ compressProgress: pct });
+      },
+    })
+      .then((res) => {
+        if (compressRunId !== runId) throw new CompressionCancelled();
+        compressedFile = res.file;
+        compressedForPreset = preset;
+        compressAbort = null;
+        compressPromise = null;
+        set({
+          compressState: "done",
+          compressProgress: 100,
+          compressedBytes: res.outputBytes,
+          savedPercent: res.savedPercent,
+          compressNote: res.note,
+          total: res.outputBytes,
+        });
+        return res.file;
+      })
+      .catch((err) => {
+        if (err instanceof CompressionCancelled || controller.signal.aborted) {
+          throw new CompressionCancelled();
+        }
+        if (compressRunId !== runId) throw new CompressionCancelled();
+        compressedFile = sourceFile;
+        compressedForPreset = preset;
+        compressAbort = null;
+        compressPromise = null;
+        set({
+          compressState: "done",
+          compressProgress: 100,
+          compressedBytes: sourceFile.size,
+          savedPercent: 0,
+          compressNote: "Kept original clip.",
+          total: sourceFile.size,
+        });
+        return sourceFile;
+      });
+
+    compressPromise = promise;
+    return promise;
+  }
+
   /** Asks how the encode is going until the clip is ready or failed. */
   function watch(videoId: string) {
     clearTimeout(pollTimer);
@@ -190,7 +332,6 @@ export const useUpload = create<UploadState>((set, get) => {
           headers: await authHeaders(),
         });
         if (res.status === 403) {
-          // The processing flag is off: the clip waits in the queue until the owner turns it on.
           return set({ line: "Uploaded. It goes live once processing is switched on." });
         }
         if (res.ok) {
@@ -215,17 +356,43 @@ export const useUpload = create<UploadState>((set, get) => {
 
     choose(picked, limits) {
       if (running) return;
-      const problem = fileProblemCode(picked, limits);
+      // Validate type, non-empty, and hard 2 GB ceiling before compression;
+      // final post-compression size is checked against limits.maxBytes before upload.
+      const preLimits = {
+        maxBytes: Math.max(limits.maxBytes, MAX_UPLOAD_BYTES),
+        maxSeconds: limits.maxSeconds,
+      };
+      const problem = fileProblemCode(picked, preLimits);
       if (problem) return set({ ...blank(), limits, notice: uploadErrorText(problem, limits) });
+
       dropFile(get().previewUrl);
-      file = picked;
-      set({ ...blank(), limits, phase: "editing", fileName: picked.name, total: picked.size, previewUrl: URL.createObjectURL(picked) });
+      rawFile = picked;
+      const defaultPreset: CompressPresetId = "balanced";
+      set({
+        ...blank(),
+        limits,
+        phase: "editing",
+        fileName: picked.name,
+        originalBytes: picked.size,
+        total: picked.size,
+        preset: defaultPreset,
+        previewUrl: URL.createObjectURL(picked),
+      });
+      void startCompression(picked, defaultPreset).catch(() => undefined);
+    },
+
+    setPreset(preset) {
+      const s = get();
+      if (s.phase !== "editing" || !rawFile || running) return;
+      if (s.preset === preset && s.compressState !== "idle") return;
+      set({ preset, error: null });
+      void startCompression(rawFile, preset).catch(() => undefined);
     },
 
     setDuration(seconds) {
       const { phase, limits, previewUrl } = get();
-      if (phase !== "editing" || !file || !Number.isFinite(seconds) || seconds <= 0) return;
-      const problem = fileProblemCode(file, limits, seconds);
+      if (phase !== "editing" || !rawFile || !Number.isFinite(seconds) || seconds <= 0) return;
+      const problem = fileProblemCode(rawFile, { ...limits, maxBytes: MAX_UPLOAD_BYTES }, seconds);
       if (problem) {
         dropFile(previewUrl);
         return set({ ...blank(), limits, notice: uploadErrorText(problem, limits) });
@@ -235,43 +402,74 @@ export const useUpload = create<UploadState>((set, get) => {
     },
 
     edit(change) {
-      if (get().phase === "editing") set(change);
+      if (get().phase === "editing") set({ ...change, error: null });
     },
 
     post() {
-      const picked = file;
+      const picked = rawFile;
       const s = get();
       if (running || !picked || s.phase !== "editing") return;
-      const mime = videoTypeFor(picked)!;
+
       const controller = new AbortController();
       const job = { controller, videoId: null as string | null, uploadId: null as string | null };
       running = job;
-      set({ phase: "signing", sent: 0, speed: 0, error: null, notice: null });
+      set({ error: null, notice: null, sent: 0, speed: 0 });
 
       void (async () => {
         try {
+          let finalFile: File;
+          if (s.preset === "original") {
+            finalFile = picked;
+          } else if (compressedFile && compressedForPreset === s.preset) {
+            finalFile = compressedFile;
+          } else {
+            set({ phase: "compressing" });
+            const activePromise = compressPromise ?? startCompression(picked, s.preset);
+            finalFile = await activePromise;
+            if (controller.signal.aborted) throw new UploadCancelled();
+          }
+
+          const finalProblem = fileProblemCode(finalFile, s.limits, s.durationS);
+          if (finalProblem) {
+            running = null;
+            set({
+              phase: "editing",
+              total: finalFile.size,
+              error: uploadErrorText(finalProblem, s.limits),
+            });
+            return;
+          }
+
+          const mime = videoTypeFor(finalFile) ?? videoTypeFor(picked)!;
+          set({ phase: "signing", total: finalFile.size });
+
+          const posterUrl = await uploadPosterAsset(finalFile, s.durationS ? s.coverAt : 0.4, controller.signal);
+          if (controller.signal.aborted) throw new UploadCancelled();
+
           const signed = await postJson<SignResponse>(
             "/api/upload/sign",
             {
               caption: s.caption.trim(),
               hashtags: parseHashtags(s.hashtagsText),
               visibility: s.visibility,
-              bytes: picked.size,
+              bytes: finalFile.size,
               mime,
               durationS: s.durationS,
               coverAt: s.durationS ? s.coverAt : null,
+              thumbnailUrl: posterUrl,
             },
             controller.signal,
           );
           job.videoId = signed.videoId;
           job.uploadId = signed.uploadId;
-          set({ phase: "uploading", videoId: signed.videoId });
+          set({ phase: "uploading", videoId: signed.videoId, total: finalFile.size });
 
           const meter = new SpeedMeter();
           let lastPaint = 0;
           const parts = await uploadParts({
-            file: picked,
+            file: finalFile,
             parts: signed.parts,
+            partSize: signed.partSize,
             putPart: async (url, body, onLoaded, signal) => {
               if (url.startsWith("/")) {
                 return proxyPutPart(signed.videoId, signed.uploadId, parsePartNumber(url), body, onLoaded, signal);
@@ -291,23 +489,23 @@ export const useUpload = create<UploadState>((set, get) => {
             onProgress: (sent) => {
               const speed = meter.add(sent);
               const now = Date.now();
-              // Paint at most five times a second.
-              if (now - lastPaint > 200 || sent === picked.size) {
+              if (now - lastPaint > 200 || sent === finalFile.size) {
                 lastPaint = now;
                 set({ sent, speed });
               }
             },
           });
 
-          set({ phase: "finishing", sent: picked.size });
+          set({ phase: "finishing", sent: finalFile.size });
           await postJson("/api/upload/complete", { videoId: signed.videoId, uploadId: signed.uploadId, parts }, controller.signal);
           running = null;
           set({ phase: "processing", progress: null, line: "Waiting to process" });
           watch(signed.videoId);
         } catch (err) {
-          if (err instanceof UploadCancelled || controller.signal.aborted) return;
+          if (err instanceof UploadCancelled || err instanceof CompressionCancelled || controller.signal.aborted) {
+            return;
+          }
           running = null;
-          // Throw the parts away so they do not sit in the bucket.
           if (job.videoId && job.uploadId) {
             void postJson("/api/upload/abort", { videoId: job.videoId, uploadId: job.uploadId }).catch(() => undefined);
           }

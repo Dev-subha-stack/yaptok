@@ -16,6 +16,7 @@ import {
   VolumeIcon,
 } from "@/components/icons";
 import { compactCount, timeAgo } from "@/lib/feed/format";
+import { RAIL_BURST_SPARKLES } from "@/lib/feed/like-burst";
 import { clipSources, type Clip } from "@/lib/feed/types";
 import { useFeed } from "@/lib/store/feed";
 import { useFlag } from "@/lib/store/session";
@@ -34,6 +35,7 @@ function RailButton({
   onClick,
   pressed,
   pulseKey,
+  sparkles = false,
   children,
   testId,
 }: {
@@ -42,6 +44,7 @@ function RailButton({
   onClick: () => void;
   pressed?: boolean;
   pulseKey?: number;
+  sparkles?: boolean;
   children: React.ReactNode;
   testId: string;
 }) {
@@ -59,8 +62,34 @@ function RailButton({
           <span
             key={pulseKey}
             aria-hidden
-            className="burst-ring pointer-events-none absolute left-1/2 top-1/2 h-11 w-11 rounded-full border-2 border-[var(--brand)]"
-          />
+            className="pointer-events-none absolute inset-0"
+            data-rail-sparkles={sparkles ? "true" : undefined}
+          >
+            <span className="burst-ring absolute left-1/2 top-1/2 h-11 w-11 rounded-full border-2 border-[#ff3b7f]" />
+            {sparkles &&
+              RAIL_BURST_SPARKLES.map((sp) => (
+                <span
+                  key={sp.id}
+                  className="sparkle-burst absolute left-1/2 top-1/2"
+                  style={{
+                    width: `${sp.size}px`,
+                    height: `${sp.size}px`,
+                    color: sp.color,
+                    ["--sx" as string]: `${sp.dx}px`,
+                    ["--sy" as string]: `${sp.dy}px`,
+                    ["--sparkle-delay" as string]: `${sp.delayMs}ms`,
+                  }}
+                >
+                  {sp.shape === "star" ? (
+                    <svg viewBox="0 0 12 12" className="h-full w-full fill-current">
+                      <path d="M6 0 7.5 4.5 12 6 7.5 7.5 6 12 4.5 7.5 0 6 4.5 4.5Z" />
+                    </svg>
+                  ) : (
+                    <span className="block h-full w-full rounded-full bg-current shadow-[0_0_6px_currentColor]" />
+                  )}
+                </span>
+              ))}
+          </span>
         ) : null}
         {children}
       </span>
@@ -81,6 +110,7 @@ export function ClipSlide({
   muted,
   mediaBase,
   signedIn,
+  followsOn = false,
   playerRef,
   onToggleMute,
 }: {
@@ -89,6 +119,7 @@ export function ClipSlide({
   muted: boolean;
   mediaBase: string | null;
   signedIn: boolean;
+  followsOn?: boolean;
   playerRef?: Ref<ClipPlayerHandle>;
   onToggleMute: () => void;
 }) {
@@ -97,7 +128,8 @@ export function ClipSlide({
   const openSheet = useFeed((s) => s.openSheet);
   const likes = useFlag("likes");
   const comments = useFlag("comments");
-  const follows = useFlag("follows");
+  const followsFlag = useFlag("follows");
+  const follows = followsFlag || followsOn;
   const share = useFlag("share");
   const saves = useFlag("saves");
   const profiles = useFlag("profiles");
@@ -112,15 +144,16 @@ export function ClipSlide({
   const profileHref = `/@${clip.author.username}`;
 
   const [likePulse, setLikePulse] = useState(0);
-  const [justFollowed, setJustFollowed] = useState(false);
-  const prevLiked = useRef(clip.liked);
+  const [followBadge, setFollowBadge] = useState<"idle" | "check" | "hiding">("idle");
+  const followTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const followFadeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (clip.liked && !prevLiked.current) {
-      setLikePulse((k) => k + 1);
-    }
-    prevLiked.current = clip.liked;
-  }, [clip.liked]);
+    return () => {
+      if (followTimerRef.current) clearTimeout(followTimerRef.current);
+      if (followFadeRef.current) clearTimeout(followFadeRef.current);
+    };
+  }, []);
 
   const name = (
     <span className="flex items-center gap-1 text-[15px] font-bold leading-5">
@@ -133,15 +166,24 @@ export function ClipSlide({
     <article className="flex h-full items-center justify-center" data-clip={clip.id} data-clip-mode={mode}>
       <div className="relative h-full w-full overflow-hidden bg-black desk:my-5 desk:aspect-[9/16] desk:h-[calc(100%-40px)] desk:w-auto desk:max-w-[calc(100%-96px)] desk:rounded-[20px] desk:shadow-[0_24px_70px_rgba(0,0,0,0.85)] desk:ring-1 desk:ring-white/[0.08]">
         <ClipPlayer
-          src={src}
+          src={clip.mediaAvailable === false ? null : src}
           poster={poster}
           mode={mode}
           muted={muted}
           cover={(clip.height ?? 16) >= (clip.width ?? 9)}
           gestures={gestures}
           scrub={scrub}
+          mediaMissing={clip.mediaAvailable === false}
+          mine={clip.mine}
           ref={playerRef}
-          onDoubleTap={likes ? () => !clip.liked && toggleLike(clip) : undefined}
+          onDoubleTap={
+            likes
+              ? () => {
+                  setLikePulse((k) => k + 1);
+                  if (!clip.liked) toggleLike(clip);
+                }
+              : undefined
+          }
           onSoundBlocked={soundBlocked}
         />
 
@@ -161,7 +203,7 @@ export function ClipSlide({
 
         {/* Bottom-left metadata overlay */}
         <div className="over-video pointer-events-none absolute bottom-0 left-0 right-[74px] p-4 pb-5 text-white">
-          <div className="pointer-events-auto flex items-center gap-2">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-2">
             {profiles ? (
               <Link href={profileHref} className="transition-opacity hover:underline" tabIndex={active ? 0 : -1}>
                 {name}
@@ -169,11 +211,16 @@ export function ClipSlide({
             ) : (
               name
             )}
+            {!clip.mine && clip.followsYou && (
+              <span className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-medium text-white/95 backdrop-blur-sm">
+                {clip.following ? "Friends" : "Follows you"}
+              </span>
+            )}
             <span className="text-[13px] font-medium text-white/70">{timeAgo(clip.publishedAt ?? clip.createdAt)}</span>
           </div>
           {clip.caption && (
             <p className="mt-1.5 line-clamp-2 whitespace-pre-line text-[14px] leading-5 text-white/95">
-              <RichText text={clip.caption} emojiMap={clip.emojiMap} onVideo />
+              <RichText text={clip.caption} emojiMap={clip.emojiMap} linkHashtags={hashtagPages} onVideo />
             </p>
           )}
           {clip.hashtags.length > 0 && (
@@ -195,7 +242,7 @@ export function ClipSlide({
 
         {/* Right overlaid glass action rail */}
         <div className="absolute bottom-5 right-3 z-10 flex flex-col items-center gap-3.5 text-white" data-rail-root>
-          <div className="relative mb-1.5">
+          <div className="relative mb-2">
             {profiles ? (
               <Link
                 href={profileHref}
@@ -210,19 +257,54 @@ export function ClipSlide({
                 <Avatar name={clip.author.displayName} url={clip.author.avatarUrl} size={44} />
               </span>
             )}
-            {follows && !clip.mine && (!clip.following || justFollowed) && (
+            {follows && !clip.mine && (!clip.following || followBadge !== "idle") && (
               <button
                 type="button"
-                aria-label={`Follow ${clip.author.displayName}`}
+                aria-label={clip.followsYou ? `Follow ${clip.author.displayName} back` : `Follow ${clip.author.displayName}`}
+                title={clip.followsYou ? "Follow back" : "Follow"}
                 data-rail="follow"
-                onClick={() => {
-                  setJustFollowed(true);
-                  setTimeout(() => setJustFollowed(false), 950);
-                  void toggleFollow(clip.author.id, clip.following, () => {});
+                disabled={followBadge !== "idle"}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={async (e) => {
+                  e.stopPropagation();
+                  if (followBadge !== "idle") return;
+                  if (signedIn) {
+                    if (followTimerRef.current) clearTimeout(followTimerRef.current);
+                    if (followFadeRef.current) clearTimeout(followFadeRef.current);
+                    setFollowBadge("check");
+                    followFadeRef.current = setTimeout(() => setFollowBadge("hiding"), 650);
+                    followTimerRef.current = setTimeout(() => setFollowBadge("idle"), 900);
+                  }
+                  let mutual = clip.followsYou === true;
+                  const ok = await toggleFollow(clip.author.id, clip.following, (now, _count, fy) => {
+                    if (typeof fy === "boolean") mutual = fy;
+                    if (!now && signedIn) {
+                      if (followTimerRef.current) clearTimeout(followTimerRef.current);
+                      if (followFadeRef.current) clearTimeout(followFadeRef.current);
+                      setFollowBadge("idle");
+                    }
+                  });
+                  if (!ok) {
+                    if (followTimerRef.current) clearTimeout(followTimerRef.current);
+                    if (followFadeRef.current) clearTimeout(followFadeRef.current);
+                    setFollowBadge("idle");
+                    return;
+                  }
+                  useUi
+                    .getState()
+                    .showToast(
+                      mutual ? `You and @${clip.author.username} are now friends` : `Following @${clip.author.username}`,
+                    );
                 }}
-                className="juicy-btn anim-pop absolute -bottom-2 left-1/2 grid h-6 w-6 -translate-x-1/2 place-items-center rounded-full bg-[var(--brand)] text-white shadow-[0_3px_10px_rgba(252,106,57,0.55)] hover:scale-110"
+                className={`juicy-btn anim-pop absolute -bottom-2.5 left-1/2 z-20 grid h-6 w-6 -translate-x-1/2 place-items-center rounded-full ring-2 ring-[#070707] shadow-[0_3px_10px_rgba(252,106,57,0.65)] transition-all duration-200 ${
+                  followBadge === "hiding"
+                    ? "scale-0 opacity-0 bg-white text-[var(--brand)]"
+                    : followBadge === "check"
+                      ? "scale-105 bg-white text-[var(--brand)]"
+                      : "bg-[var(--brand)] text-white hover:scale-110"
+                }`}
               >
-                {justFollowed ? <CheckIcon className="h-3.5 w-3.5" /> : <PlusIcon className="h-3.5 w-3.5" />}
+                {followBadge !== "idle" ? <CheckIcon className="h-3.5 w-3.5" /> : <PlusIcon className="h-3.5 w-3.5" />}
               </button>
             )}
           </div>
@@ -233,13 +315,18 @@ export function ClipSlide({
               pressed={clip.liked}
               count={clip.likeCount}
               pulseKey={likePulse}
-              onClick={() => toggleLike(clip)}
+              sparkles
+              onClick={() => {
+                if (!clip.liked) setLikePulse((k) => k + 1);
+                toggleLike(clip);
+              }}
               testId="like"
             >
               <HeartIcon
                 key={clip.liked ? `liked-${likePulse}` : "unliked"}
+                gradient={clip.liked}
                 className={`h-6 w-6 transition-transform duration-200 ${
-                  clip.liked ? "anim-pop text-[var(--brand)] drop-shadow-[0_0_10px_rgba(252,106,57,0.65)]" : "text-white"
+                  clip.liked ? "anim-pop drop-shadow-[0_0_12px_rgba(255,46,99,0.75)]" : "text-white"
                 }`}
               />
             </RailButton>
@@ -277,7 +364,7 @@ export function ClipSlide({
           </RailButton>
         </div>
 
-        {active && sheet === "comments" && <CommentsSheet clip={clip} signedIn={signedIn} />}
+        {active && sheet === "comments" && <CommentsSheet clip={clip} signedIn={signedIn} followsOn={follows} />}
         {active && sheet === "share" && <ShareSheet clip={clip} signedIn={signedIn} />}
         {active && sheet === "report" && <ReportSheet target={{ type: "video", id: clip.id }} onClose={() => openSheet(null)} />}
       </div>

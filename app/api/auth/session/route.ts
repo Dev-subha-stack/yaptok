@@ -2,19 +2,23 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { adminAuth } from "@/src/lib/firebase-admin.ts";
 import { SESSION_COOKIE_NAME } from "@/src/lib/auth-server.ts";
-import { getOrCreateUser, type SyncedUser } from "@/src/db/users.ts";
+import { verifyYapinSessionToken, YAPIN_SESSION_TTL_S } from "@/src/lib/yapin-oauth.ts";
+import { getOrCreateUser, getUserById, type SyncedUser } from "@/src/db/users.ts";
 
-function isHttpsRequest(request: Request): boolean {
+export function isHttpsRequest(request: Request): boolean {
   const proto = request.headers.get("x-forwarded-proto") ?? "";
   const forwarded = request.headers.get("forwarded") ?? "";
   const origin = request.headers.get("origin") ?? "";
   const referer = request.headers.get("referer") ?? "";
+  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? "";
   return (
     proto.includes("https") ||
     forwarded.includes("proto=https") ||
     origin.startsWith("https://") ||
     referer.startsWith("https://") ||
-    request.url.startsWith("https://")
+    request.url.startsWith("https://") ||
+    host.endsWith(".run.app") ||
+    Boolean(process.env.K_SERVICE)
   );
 }
 
@@ -28,17 +32,33 @@ function serializeUser(user: SyncedUser) {
   };
 }
 
-function setSessionCookie(res: NextResponse, token: string, https: boolean) {
+export function setSessionCookie(res: NextResponse, token: string, https: boolean) {
+  const maxAge = token.startsWith("yt1.") ? YAPIN_SESSION_TTL_S : 60 * 60;
   res.cookies.set(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     path: "/",
-    maxAge: 60 * 60,
+    maxAge,
     sameSite: https ? "none" : "lax",
     secure: https,
+    ...(https ? { partitioned: true } : {}),
   });
 }
 
 async function syncFromToken(token: string) {
+  if (token.startsWith("yt1.")) {
+    const payload = verifyYapinSessionToken(token);
+    if (!payload) return { kind: "invalid-token" as const };
+    try {
+      const user = await getUserById(payload.sub);
+      if (!user || user.uid !== payload.uid) return { kind: "invalid-token" as const };
+      if (user.banned) return { kind: "banned" as const };
+      return { kind: "ok" as const, user };
+    } catch (error) {
+      console.error("Failed to load Yapin user in database:", error);
+      return { kind: "db-error" as const };
+    }
+  }
+
   let decoded;
   try {
     decoded = await adminAuth.verifyIdToken(token);
@@ -129,6 +149,7 @@ export async function DELETE(request: Request) {
     maxAge: 0,
     sameSite: https ? "none" : "lax",
     secure: https,
+    ...(https ? { partitioned: true } : {}),
   });
   return res;
 }

@@ -95,6 +95,8 @@ test("clips are read field by field", () => {
   assert.equal(clip.liked, true);
   assert.equal(clip.saved, true);
   assert.equal(clip.saveCount, 4);
+  assert.equal(clip.mediaAvailable, undefined);
+  assert.equal(readClip(row(1, { media_available: false }))?.mediaAvailable, false);
   assert.equal(readClip({ id: "nope" }), null);
   assert.equal(readClip(row(1, { author: null })), null);
   assert.equal(readClips([row(1), "junk", row(2)]).length, 2);
@@ -235,3 +237,46 @@ test("messages: read, previewed and merged without repeats", () => {
   assert.deepEqual(merged.map((x) => x.id), [1, 2], "the pending copy goes once the saved one arrives and server edits/deletes sync");
   assert.equal(merged[0].body, "a edited");
 });
+
+import { followLabel } from "../lib/social/follow.ts";
+
+test("follow system: relationship labels and bidirectional flags", () => {
+  assert.equal(followLabel(false, false), "Follow");
+  assert.equal(followLabel(false, true), "Follow back");
+  assert.equal(followLabel(true, false), "Following");
+  assert.equal(followLabel(true, true), "Friends");
+
+  assert.equal(readClip(row(1))?.followsYou, undefined);
+  assert.equal(readClip(row(1, { follows_you: true }))?.followsYou, true);
+
+  const [creator] = readCreators([
+    {
+      id: "11111111-2222-4333-8444-555555555555",
+      username: "mira",
+      display_name: "Mira",
+      follower_count: 10,
+      video_count: 2,
+      following: false,
+      follows_you: true,
+      mine: false,
+    },
+  ]);
+  assert.equal(creator.following, false);
+  assert.equal(creator.followsYou, true);
+  assert.equal(creator.mine, false);
+
+  const [notice] = readNotices([
+    {
+      id: 7,
+      kind: "follow",
+      created_at: "2026-11-12T10:00:00Z",
+      unread: true,
+      actor: { id: "11111111-2222-4333-8444-555555555555", username: "cal", display_name: "Cal" },
+      actor_following: true,
+      video: null,
+      comment: null,
+    },
+  ]);
+  assert.equal(notice.actorFollowing, true);
+});
+

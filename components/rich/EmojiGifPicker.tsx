@@ -32,6 +32,8 @@ export function EmojiGifPicker({
   onSelectText,
   onSelectGif,
   disabled = false,
+  compact = false,
+  docked = false,
 }: {
   signedIn: boolean;
   allowGif?: boolean;
@@ -41,6 +43,8 @@ export function EmojiGifPicker({
   onSelectText: (snippet: string) => void;
   onSelectGif?: (gif: GifPick) => void;
   disabled?: boolean;
+  compact?: boolean;
+  docked?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"emoji" | "gif">("emoji");
@@ -235,9 +239,15 @@ export function EmojiGifPicker({
 
   const posClass = placement === "top" ? "bottom-12" : "top-12";
   const alignClass = align === "right" ? "right-0" : "left-0";
+  const triggerSize = compact ? "h-8 w-8" : "h-11 w-11";
+  const iconSize = compact ? "h-[18px] w-[18px]" : "h-5 w-5";
 
   return (
-    <div ref={rootRef} className="relative inline-flex shrink-0 items-center gap-1" data-no-swipe>
+    <div
+      ref={rootRef}
+      className={`${docked ? "static" : "relative"} inline-flex shrink-0 items-center ${compact ? "gap-0.5" : "gap-1"}`}
+      data-no-swipe
+    >
       <button
         type="button"
         disabled={disabled}
@@ -248,11 +258,11 @@ export function EmojiGifPicker({
           setTab("emoji");
           setOpen((v) => (v && tab === "emoji" ? false : true));
         }}
-        className={`grid h-11 w-11 place-items-center rounded-full text-text-2 transition-colors hover:bg-hover hover:text-text disabled:opacity-40 ${
+        className={`grid ${triggerSize} place-items-center rounded-full text-text-2 transition-colors hover:bg-hover hover:text-text disabled:opacity-40 ${
           open && tab === "emoji" ? "bg-hover text-[var(--brand)]" : ""
         }`}
       >
-        <SmileIcon className="h-5 w-5" />
+        <SmileIcon className={iconSize} />
       </button>
 
       {allowGif && (
@@ -266,11 +276,11 @@ export function EmojiGifPicker({
             setTab("gif");
             setOpen((v) => (v && tab === "gif" ? false : true));
           }}
-          className={`grid h-11 w-11 place-items-center rounded-full text-text-2 transition-colors hover:bg-hover hover:text-text disabled:opacity-40 ${
+          className={`grid ${triggerSize} place-items-center rounded-full text-text-2 transition-colors hover:bg-hover hover:text-text disabled:opacity-40 ${
             open && tab === "gif" ? "bg-hover text-[var(--brand)]" : ""
           }`}
         >
-          <GifIcon className="h-5 w-5" />
+          <GifIcon className={iconSize} />
         </button>
       )}
 
@@ -279,7 +289,11 @@ export function EmojiGifPicker({
           role="dialog"
           aria-label="Emoji and GIF picker"
           style={{ boxShadow: "var(--menu-shadow)" }}
-          className={`anim-menu fixed inset-x-3 bottom-16 z-50 flex max-h-[380px] flex-col overflow-hidden rounded-2xl border border-divider bg-surface sm:absolute sm:inset-x-auto sm:w-[348px] ${posClass} ${alignClass}`}
+          className={
+            docked
+              ? "anim-menu absolute inset-x-2.5 bottom-full z-50 mb-2 flex max-h-[min(340px,52dvh)] flex-col overflow-hidden rounded-2xl border border-divider bg-surface"
+              : `anim-menu absolute z-50 flex max-h-[min(360px,55dvh)] w-[min(320px,calc(100vw-24px))] flex-col overflow-hidden rounded-2xl border border-divider bg-surface ${posClass} ${alignClass}`
+          }
         >
           <div className="flex shrink-0 items-center justify-between border-b border-divider px-2.5 py-2">
             <div className="flex items-center gap-1">
@@ -315,7 +329,7 @@ export function EmojiGifPicker({
           </div>
 
           {tab === "emoji" ? (
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 space-y-3">
+            <div className="thin-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 space-y-3">
               <div className="flex items-center gap-2">
                 <div className="relative flex-1">
                   <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-3" />
@@ -492,7 +506,7 @@ export function EmojiGifPicker({
                 />
               </div>
 
-              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              <div className="thin-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain pr-0.5">
                 {gifErr && <p className="py-6 text-center text-[13px] text-error">{gifErr}</p>}
                 {!gifErr && gifs.length === 0 && !gifLoading && (
                   <p className="py-8 text-center text-[13px] text-text-2">No GIFs matched.</p>

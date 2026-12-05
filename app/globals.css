@@ -314,6 +314,25 @@
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.72);
 }
 
+.thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(128, 128, 128, 0.38) transparent;
+}
+
+.thin-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.thin-scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(128, 128, 128, 0.38);
+}
+
 /* Keyboard focus is always visible; fields keep their own border. */
 :focus-visible {
   outline: 2px solid var(--focus);
@@ -404,6 +423,36 @@
   }
 }
 
+@keyframes sparkle-burst {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.25) rotate(0deg);
+  }
+  24% {
+    opacity: 1;
+    transform: translate(calc(-50% + var(--sx, 0px) * 0.62), calc(-50% + var(--sy, 0px) * 0.62)) scale(1.18) rotate(25deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--sx, 0px)), calc(-50% + var(--sy, 0px))) scale(0.15) rotate(55deg);
+  }
+}
+
+@keyframes sparkle-burst {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.25) rotate(0deg);
+  }
+  24% {
+    opacity: 1;
+    transform: translate(calc(-50% + var(--sx, 0px) * 0.62), calc(-50% + var(--sy, 0px) * 0.62)) scale(1.18) rotate(25deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--sx, 0px)), calc(-50% + var(--sy, 0px))) scale(0.15) rotate(55deg);
+  }
+}
+
 @keyframes sheet-up {
   0% {
     opacity: 0;
@@ -488,6 +537,14 @@
   animation: burst-ring 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+.sparkle-burst {
+  animation: sparkle-burst 680ms cubic-bezier(0.16, 1, 0.3, 1) var(--sparkle-delay, 0ms) both;
+}
+
+.sparkle-burst {
+  animation: sparkle-burst 680ms cubic-bezier(0.16, 1, 0.3, 1) var(--sparkle-delay, 0ms) both;
+}
+
 .anim-pop {
   animation: pop-spring 420ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
@@ -545,6 +602,7 @@
 
   .heart-burst,
   .burst-ring,
+  .sparkle-burst,
   .anim-pop,
   .anim-sheet,
   .anim-backdrop,

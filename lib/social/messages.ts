@@ -2,6 +2,7 @@
 // answer, read field by field.
 // No imports besides the readers, so the tests load it directly.
 import { readCreators, type Creator } from "../discover/types.ts";
+import { sanitizeChatTheme, type ChatTheme } from "./chat-theme.ts";
 
 export const MESSAGE_MAX = 1000;
 
@@ -149,10 +150,12 @@ export function readThreads(value: unknown): Thread[] {
   });
 }
 
-export function readThread(value: unknown): { with: Creator; messages: Message[] } | null {
+export function readThread(value: unknown): { with: Creator; messages: Message[]; theme: ChatTheme | null } | null {
   const r = rec(value);
   const [person] = readCreators([r?.with]);
-  return r && person ? { with: person, messages: readMessages(r.messages) } : null;
+  return r && person
+    ? { with: person, messages: readMessages(r.messages), theme: sanitizeChatTheme(r.theme) }
+    : null;
 }
 
 /** The one line under a name in the list of conversations. */

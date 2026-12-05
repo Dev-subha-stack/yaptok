@@ -3,14 +3,24 @@
 import Link from "next/link";
 import { useEffect } from "react";
 import { Avatar } from "@/components/Avatar";
+import { FollowButton } from "@/components/FollowButton";
 import { VerifiedIcon } from "@/components/icons";
+import { NotifySoundsToggle } from "@/components/settings/NotifySoundsToggle";
 import { timeAgo } from "@/lib/feed/format";
 import { callRpc } from "@/lib/social/client";
 import { noticeHref, noticeText, type Notice } from "@/lib/social/inbox";
 import { useUi } from "@/lib/store/ui";
 
 /** The inbox: what happened, newest first. Opening the page marks everything read. */
-export function InboxList({ notices, messagesUnread }: { notices: Notice[]; messagesUnread: number | null }) {
+export function InboxList({
+  notices,
+  messagesUnread,
+  followsOn = false,
+}: {
+  notices: Notice[];
+  messagesUnread: number | null;
+  followsOn?: boolean;
+}) {
   const setUnread = useUi((s) => s.setUnread);
   useEffect(() => {
     // Unread messages stay on the dot until their conversation is opened.
@@ -18,7 +28,7 @@ export function InboxList({ notices, messagesUnread }: { notices: Notice[]; mess
   }, [setUnread, messagesUnread]);
 
   const messages = messagesUnread !== null && (
-    <Link href="/messages" prefetch={false} className="card mt-4 flex items-center justify-between px-4 py-3 text-[15px] font-medium text-text hover:bg-hover" data-messages-link>
+    <Link href="/messages" prefetch={false} className="card flex items-center justify-between px-4 py-3 text-[15px] font-medium text-text hover:bg-hover" data-messages-link>
       Messages
       {messagesUnread > 0 ? (
         <span className="grid h-5 min-w-5 place-items-center rounded-full bg-[var(--accent)] px-1.5 text-[11px] font-bold text-black">{messagesUnread}</span>
@@ -28,10 +38,17 @@ export function InboxList({ notices, messagesUnread }: { notices: Notice[]; mess
     </Link>
   );
 
+  const controls = (
+    <div className="mt-4 flex items-center gap-2">
+      {messages && <div className="min-w-0 flex-1">{messages}</div>}
+      <NotifySoundsToggle />
+    </div>
+  );
+
   if (notices.length === 0) {
     return (
       <>
-        {messages}
+        {controls}
       <div className="mt-16 text-center" data-inbox-empty>
         <p className="text-[16px] font-medium text-text">Nothing yet</p>
         <p className="mt-1 text-[14px] text-text-2">Likes, comments, replies and new followers show up here.</p>
@@ -41,11 +58,11 @@ export function InboxList({ notices, messagesUnread }: { notices: Notice[]; mess
   }
   return (
     <>
-      {messages}
+      {controls}
     <ul className="mt-2 divide-y divide-divider" data-inbox>
       {notices.map((n, i) => (
-        <li key={n.id} className="anim-fade-up" style={{ animationDelay: `${Math.min(i, 12) * 28}ms` }}>
-          <Link href={noticeHref(n)} prefetch={false} className="flex items-center gap-3 rounded-xl px-2 py-3 transition-colors hover:bg-hover active:scale-[0.99]" data-notice={n.kind} data-unread={n.unread}>
+        <li key={n.id} className="anim-fade-up flex items-center gap-2 rounded-xl px-2 transition-colors hover:bg-hover" style={{ animationDelay: `${Math.min(i, 12) * 28}ms` }}>
+          <Link href={noticeHref(n)} prefetch={false} className="flex min-w-0 flex-1 items-center gap-3 py-3 active:scale-[0.99]" data-notice={n.kind} data-unread={n.unread}>
             <span className="relative shrink-0">
               <Avatar name={n.actor.displayName} url={n.actor.avatarUrl} size={44} />
               {n.unread && <span aria-label="New" className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-[var(--page)] bg-[var(--accent)]" />}
@@ -67,6 +84,18 @@ export function InboxList({ notices, messagesUnread }: { notices: Notice[]; mess
               </span>
             )}
           </Link>
+          {followsOn && n.kind === "follow" && (
+            <FollowButton
+              targetId={n.actor.id}
+              username={n.actor.username}
+              initialFollowing={n.actorFollowing === true}
+              followsYou
+              signedIn
+              next="/inbox"
+              compact
+              className="shrink-0"
+            />
+          )}
         </li>
       ))}
     </ul>

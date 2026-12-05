@@ -155,6 +155,24 @@ export async function deleteLocalAsset(key: string): Promise<void> {
   }
 }
 
+export async function localMediaRootExists(): Promise<boolean> {
+  try {
+    const info = await stat(/*turbopackIgnore: true*/ localMediaRoot());
+    return info.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+export async function localMediaFileExists(key: string): Promise<boolean> {
+  try {
+    const info = await stat(/*turbopackIgnore: true*/ safeResolve(key));
+    return info.isFile();
+  } catch {
+    return false;
+  }
+}
+
 export async function serveLocalAsset(request: Request, key: string): Promise<Response> {
   void request;
   let fullPath: string;
@@ -188,6 +206,13 @@ export async function serveLocalAsset(request: Request, key: string): Promise<Re
   });
 }
 
+function playbackMimeForRequest(rawMime: string, request: Request, downloadFilename?: string): string {
+  if (downloadFilename || rawMime !== "video/quicktime") return rawMime;
+  const ua = request.headers.get("user-agent") ?? "";
+  const isSafari = /safari/i.test(ua) && !/chrome|chromium|crios|android|edg/i.test(ua);
+  return isSafari ? rawMime : "video/mp4";
+}
+
 export async function serveLocalMediaFile(
   request: Request,
   key: string,
@@ -213,8 +238,8 @@ export async function serveLocalMediaFile(
   }
 
   const ext = fullPath.split(".").pop()?.toLowerCase() ?? "";
-  const contentType = MIME_BY_EXT[ext] ?? "application/octet-stream";
-  const cacheControl = isOwner ? "private, no-store" : "private, max-age=300";
+  const contentType = playbackMimeForRequest(MIME_BY_EXT[ext] ?? "application/octet-stream", request, downloadFilename);
+  const cacheControl = isOwner ? "private, max-age=0, must-revalidate" : "private, max-age=300";
 
   const withDisposition = (headers: Record<string, string>): Record<string, string> => {
     if (downloadFilename) {

@@ -14,10 +14,13 @@ async function Inbox() {
   const user = await getCurrentUser();
   if (!(await flagOn("inbox", user?.id ?? null))) notFound();
   if (!user) redirect("/login?next=/inbox");
-  const data = await queryInboxPage(user.id).catch(() => []);
-  const messagesOn = await flagOn("messages", user.id);
+  const [data, messagesOn, followsOn] = await Promise.all([
+    queryInboxPage(user.id).catch(() => []),
+    flagOn("messages", user.id),
+    flagOn("follows", user.id),
+  ]);
   const unread = messagesOn ? Number(await queryDmUnread(user.id).catch(() => 0)) || 0 : null;
-  return <InboxList notices={readNotices(data)} messagesUnread={unread} />;
+  return <InboxList notices={readNotices(data)} messagesUnread={unread} followsOn={followsOn} />;
 }
 
 /** The activity inbox: who liked, commented, replied or followed. */

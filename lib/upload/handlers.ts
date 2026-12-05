@@ -22,6 +22,7 @@ export type CompletedPart = { partNumber: number; etag: string };
 
 /** What the routes need from R2. lib/upload/r2.ts implements it with the S3 API. */
 export type UploadStorage = {
+  partSize?: number;
   createMultipart(key: string, mime: string): Promise<string>;
   presignPart(key: string, uploadId: string, partNumber: number, expiresIn: number): Promise<string>;
   uploadPart?: (key: string, uploadId: string, partNumber: number, body: Uint8Array, contentLength: number) => Promise<string>;
@@ -42,6 +43,7 @@ export type NewClip = {
   /** Where the cover frame is, in seconds, or null to let the encoder pick. */
   coverAt: number | null;
   visibility: Visibility;
+  thumbnailUrl?: string | null;
 };
 
 export type VideoRow = {
@@ -159,6 +161,12 @@ export async function signUpload(rawBody: unknown, ctx: UploadContext): Promise<
   if (problem) return fail(statusForCode(problem), problem, limits);
   if (caption.length > CAPTION_MAX) return fail(400, "caption_too_long");
 
+  const rawThumb = typeof body.thumbnailUrl === "string" ? body.thumbnailUrl.trim() : null;
+  const thumbnailUrl =
+    rawThumb && rawThumb.length <= 300 && rawThumb.startsWith(`/api/assets/posters/${g.userId}/`) && !rawThumb.includes("..")
+      ? rawThumb
+      : null;
+
   const created = await g.db.createUpload({
     caption,
     hashtags: cleanHashtags(Array.isArray(body.hashtags) ? body.hashtags : []),
@@ -167,6 +175,7 @@ export async function signUpload(rawBody: unknown, ctx: UploadContext): Promise<
     durationS,
     coverAt: cleanCoverAt(body.coverAt, durationS),
     visibility: body.visibility === "private" ? "private" : "public",
+    thumbnailUrl,
   });
   if ("error" in created) return fail(statusForCode(created.error), created.error, limits);
   const { videoId, key } = created;
@@ -183,7 +192,8 @@ export async function signUpload(rawBody: unknown, ctx: UploadContext): Promise<
     return storageFail(err);
   }
 
-  const plan = planParts(bytes);
+  const partSize = g.storage.partSize ?? PART_SIZE;
+  const plan = planParts(bytes, partSize);
   const urls = await Promise.all(
     plan.map((p) => g.storage.presignPart(key, uploadId, p.partNumber, PART_URL_TTL_S)),
   );
@@ -193,7 +203,7 @@ export async function signUpload(rawBody: unknown, ctx: UploadContext): Promise<
       videoId,
       key,
       uploadId,
-      partSize: PART_SIZE,
+      partSize,
       expiresAt: new Date(Date.now() + PART_URL_TTL_S * 1000).toISOString(),
       parts: plan.map((p, i) => ({ partNumber: p.partNumber, url: urls[i] })),
     },
@@ -247,7 +257,8 @@ export async function completeUpload(rawBody: unknown, ctx: UploadContext): Prom
   if (video.status === "uploaded") return done(video.id);
   if (video.status !== "uploading") return fail(409, "not_uploading");
 
-  const parts = readParts(body.parts, planParts(video.sourceBytes ?? 0).length);
+  const partSize = g.storage.partSize ?? PART_SIZE;
+  const parts = readParts(body.parts, planParts(video.sourceBytes ?? 0, partSize).length);
   if (!parts) return fail(400, "bad_parts");
 
   try {
@@ -306,12 +317,13 @@ export async function proxyUploadPart(
   const { video, uploadId } = own;
   if (video.status !== "uploading") return fail(409, "not_uploading");
 
+  const partSize = g.storage.partSize ?? PART_SIZE;
   const partNumber = Number(meta.partNumber);
-  const expectedParts = planParts(video.sourceBytes ?? 0).length;
+  const expectedParts = planParts(video.sourceBytes ?? 0, partSize).length;
   if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > expectedParts) {
     return fail(400, "bad_parts");
   }
-  if (bytes.byteLength <= 0 || bytes.byteLength > PART_SIZE) {
+  if (bytes.byteLength <= 0 || bytes.byteLength > partSize) {
     return fail(400, "bad_parts");
   }
   try {

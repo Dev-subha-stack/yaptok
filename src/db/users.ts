@@ -3,7 +3,13 @@ import { db } from "./index.ts";
 import { admins, profiles, users } from "./schema.ts";
 import { RESERVED_USERNAMES } from "@/lib/accounts/validation";
 
-function buildDefaultUsername(uid: string, email: string): string {
+function buildDefaultUsername(uid: string, email: string, preferredUsername?: string | null): string {
+  if (preferredUsername) {
+    const cleaned = preferredUsername.trim().replace(/^@/, "").toLowerCase().replace(/[^a-z0-9_]/g, "");
+    if (cleaned.length >= 3 && !RESERVED_USERNAMES.has(cleaned)) {
+      return cleaned.slice(0, 24);
+    }
+  }
   const raw = (email.split("@")[0] || "user").toLowerCase().replace(/[^a-z0-9_]/g, "");
   const suffix = uid.replace(/[^a-z0-9]/gi, "").toLowerCase().slice(0, 6) || "member";
   const prefix = raw.slice(0, 14) || "user";
@@ -27,15 +33,136 @@ export type SyncedUser = {
   admin: boolean;
 };
 
+const USER_CACHE_TTL_MS = 30_000;
+const USER_CACHE_MAX = 500;
+type CachedUserEntry = { user: SyncedUser; expiresAt: number };
+const userByIdCache = new Map<string, CachedUserEntry>();
+const userByUidCache = new Map<string, CachedUserEntry>();
+
+function pruneUserCache(map: Map<string, CachedUserEntry>) {
+  if (map.size < USER_CACHE_MAX) return;
+  const now = Date.now();
+  for (const [k, v] of map.entries()) {
+    if (v.expiresAt <= now) map.delete(k);
+  }
+  while (map.size >= USER_CACHE_MAX) {
+    const oldest = map.keys().next().value;
+    if (!oldest) break;
+    map.delete(oldest);
+  }
+}
+
+function setUserCache(user: SyncedUser) {
+  const entry: CachedUserEntry = { user, expiresAt: Date.now() + USER_CACHE_TTL_MS };
+  pruneUserCache(userByIdCache);
+  pruneUserCache(userByUidCache);
+  userByIdCache.set(user.id, entry);
+  userByUidCache.set(user.uid, entry);
+}
+
+export function invalidateUserCache(idOrUid?: string | null) {
+  if (!idOrUid) {
+    userByIdCache.clear();
+    userByUidCache.clear();
+    return;
+  }
+  const byId = userByIdCache.get(idOrUid);
+  if (byId) {
+    userByIdCache.delete(idOrUid);
+    userByUidCache.delete(byId.user.uid);
+  }
+  const byUid = userByUidCache.get(idOrUid);
+  if (byUid) {
+    userByUidCache.delete(idOrUid);
+    userByIdCache.delete(byUid.user.id);
+  }
+}
+
+function mapJoinedUserRow(
+  userRow: typeof users.$inferSelect,
+  profileRow: typeof profiles.$inferSelect | null,
+  adminRow: { userId: string } | null,
+): SyncedUser {
+  const fallbackUsername = buildDefaultUsername(userRow.uid, userRow.email);
+  return {
+    id: userRow.id,
+    uid: userRow.uid,
+    email: userRow.email,
+    username: profileRow?.username ?? fallbackUsername,
+    displayName: profileRow?.displayName || profileRow?.username || fallbackUsername,
+    avatarUrl: profileRow?.avatarUrl ?? null,
+    bio: profileRow?.bio ?? "",
+    onboarded: profileRow?.onboarded ?? false,
+    verified: profileRow?.verified ?? false,
+    invited: profileRow?.invited ?? false,
+    banned: Boolean(profileRow?.bannedAt),
+    admin: Boolean(adminRow),
+  };
+}
+
 /**
- * Upserts the Firebase user into Cloud SQL `users` and ensures a matching
- * `profiles` row exists.
+ * Loads an already-synced Cloud SQL user by internal UUID in one single JOIN.
+ */
+export async function getUserById(userId: string): Promise<SyncedUser | null> {
+  const cached = userByIdCache.get(userId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.user;
+  }
+  try {
+    const [row] = await db
+      .select({ user: users, profile: profiles, adminUserId: admins.userId })
+      .from(users)
+      .leftJoin(profiles, eq(profiles.id, users.id))
+      .leftJoin(admins, eq(admins.userId, users.id))
+      .where(eq(users.id, userId))
+      .limit(1);
+    if (!row) return null;
+    const synced = mapJoinedUserRow(row.user, row.profile, row.adminUserId ? { userId: row.adminUserId } : null);
+    setUserCache(synced);
+    return synced;
+  } catch (error) {
+    console.error("Failed to look up user in database:", error);
+    return null;
+  }
+}
+
+/**
+ * Read-only single-JOIN lookup by Firebase/external UID so existing users never
+ * trigger an INSERT ... ON CONFLICT write on routine reads or media requests.
+ */
+export async function getUserByUid(uid: string): Promise<SyncedUser | null> {
+  const cached = userByUidCache.get(uid);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.user;
+  }
+  try {
+    const [row] = await db
+      .select({ user: users, profile: profiles, adminUserId: admins.userId })
+      .from(users)
+      .leftJoin(profiles, eq(profiles.id, users.id))
+      .leftJoin(admins, eq(admins.userId, users.id))
+      .where(eq(users.uid, uid))
+      .limit(1);
+    if (!row) return null;
+    const synced = mapJoinedUserRow(row.user, row.profile, row.adminUserId ? { userId: row.adminUserId } : null);
+    setUserCache(synced);
+    return synced;
+  } catch (error) {
+    console.error("Failed to look up user by uid in database:", error);
+    return null;
+  }
+}
+
+/**
+ * Upserts the Firebase or OAuth user into Cloud SQL `users` and ensures a
+ * matching `profiles` row exists.
  */
 export async function getOrCreateUser(
   uid: string,
   email: string,
   displayName?: string,
   avatarUrl?: string | null,
+  preferredUsername?: string | null,
 ): Promise<SyncedUser> {
   try {
     const safeEmail = email || `${uid}@firebase.local`;
@@ -48,7 +175,7 @@ export async function getOrCreateUser(
       })
       .returning();
 
-    const defaultUsername = buildDefaultUsername(uid, safeEmail);
+    const defaultUsername = buildDefaultUsername(uid, safeEmail, preferredUsername);
     const cleanDisplay = (displayName ?? safeEmail.split("@")[0] ?? defaultUsername).trim().slice(0, 50);
     const cleanAvatar = avatarUrl && /^https:\/\//.test(avatarUrl) ? avatarUrl : null;
 
@@ -99,7 +226,7 @@ export async function getOrCreateUser(
       .limit(1);
 
     const p = profileRow;
-    return {
+    const synced: SyncedUser = {
       id: userRow.id,
       uid: userRow.uid,
       email: userRow.email,
@@ -113,6 +240,8 @@ export async function getOrCreateUser(
       banned: Boolean(p?.bannedAt),
       admin: Boolean(adminRow),
     };
+    setUserCache(synced);
+    return synced;
   } catch (error) {
     console.error("Failed to sync user in database:", error);
     throw new Error("Database query failed. Please try again later.", { cause: error });

@@ -1,10 +1,13 @@
 import { notFound } from "next/navigation";
 import { Feed } from "@/components/feed/Feed";
 import { FeedNotice } from "@/components/feed/FeedNotice";
+import { FollowingEmpty } from "@/components/feed/FollowingEmpty";
 import { getCurrentUser } from "@/lib/auth";
+import { readCreators } from "@/lib/discover/types";
 import { feedState, type FeedSource } from "@/lib/feed/server";
 import { FeedTabs } from "./FeedTabs";
 import { flagOn } from "@/lib/flags";
+import { querySuggestedCreators } from "@/src/db/queries.ts";
 
 /**
  * A feed, or the notice that says why there is none. `first` puts one clip at
@@ -46,12 +49,16 @@ export async function HomeFeed({ first, source = "feed_page" }: { first?: string
       );
     }
     if (state.clips.length === 0) {
+      const user = await getCurrentUser();
+      const [rawSuggested, followsOn] = await Promise.all([
+        user ? querySuggestedCreators(user.id, 8).catch(() => []) : Promise.resolve([]),
+        flagOn("follows", user?.id ?? null),
+      ]);
+      const suggested = readCreators(rawSuggested);
       return (
         <>
           {tabs}
-          <FeedNotice state="following-empty" title="Nothing here yet." action={{ href: "/", label: "Find creators in For You" }}>
-            Follow a few creators and their new clips show up here.
-          </FeedNotice>
+          <FollowingEmpty suggested={suggested} signedIn={state.signedIn} followsOn={followsOn} />
         </>
       );
     }
@@ -72,7 +79,7 @@ export async function HomeFeed({ first, source = "feed_page" }: { first?: string
   return (
     <>
       {tabs}
-      <Feed initial={state.clips} mediaBase={state.mediaBase} signedIn={state.signedIn} source={source} />
+      <Feed initial={state.clips} mediaBase={state.mediaBase} signedIn={state.signedIn} followsOn={state.followsOn} source={source} />
     </>
   );
 }

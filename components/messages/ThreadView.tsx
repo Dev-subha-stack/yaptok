@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Avatar } from "@/components/Avatar";
+import { FollowButton } from "@/components/FollowButton";
 import {
   CloseIcon,
   EditIcon,
+  PaletteIcon,
   PlayIcon,
   PlusIcon,
   ReplyIcon,
@@ -15,8 +17,10 @@ import {
 } from "@/components/icons";
 import { EmojiGifPicker, type GifPick } from "@/components/rich/EmojiGifPicker";
 import { RichText } from "@/components/rich/RichText";
+import { NotifySoundsToggle } from "@/components/settings/NotifySoundsToggle";
 import type { Creator } from "@/lib/discover/types";
 import { socialErrorText, timeAgo } from "@/lib/feed/format";
+import { DEFAULT_THEME_OVERLAY, chatBackdropImages, contrastTextForHex, type ChatTheme } from "@/lib/social/chat-theme";
 import { callRpc } from "@/lib/social/client";
 import {
   MESSAGE_MAX,
@@ -27,9 +31,11 @@ import {
   type Message,
   type MessageReaction,
 } from "@/lib/social/messages";
+import { playNotificationSound } from "@/lib/sound";
 import { useEmojis } from "@/lib/store/emojis";
-import { useSession } from "@/lib/store/session";
+import { useFlag, useSession } from "@/lib/store/session";
 import { useUi } from "@/lib/store/ui";
+import { ChatThemeSheet } from "./ChatThemeSheet";
 
 /** How often an open conversation asks for new messages, in ms. */
 const POLL_MS = 4000;
@@ -65,13 +71,36 @@ function toggleLocalReactions(
   return list.filter((r) => r.count > 0);
 }
 
+function countIncomingReactions(list: Message[]): number {
+  let total = 0;
+  for (const m of list) {
+    for (const r of m.reactions ?? []) {
+      if (!r.mine) total += r.count;
+      else if (r.count > 1) total += r.count - 1;
+    }
+  }
+  return total;
+}
+
 /**
  * One conversation: oldest first, yours on the right, supporting replies,
- * inline edits, reactions, unsending, GIFs, custom emojis, and vertical
- * shared clip cards.
+ * inline edits, reactions, unsending, GIFs, custom emojis, custom chat themes,
+ * notification sounds, and vertical shared clip cards.
  */
-export function ThreadView({ person, initial }: { person: Creator; initial: Message[] }) {
+export function ThreadView({
+  person,
+  initial,
+  initialTheme = null,
+  followsOn: followsAtLoad = false,
+}: {
+  person: Creator;
+  initial: Message[];
+  initialTheme?: ChatTheme | null;
+  followsOn?: boolean;
+}) {
   const [messages, setMessages] = useState(initial);
+  const [chatTheme, setChatTheme] = useState<ChatTheme | null>(initialTheme);
+  const [themeOpen, setThemeOpen] = useState(false);
   const [text, setText] = useState("");
   const [pendingGif, setPendingGif] = useState<GifPick | null>(null);
   const [replyingTo, setReplyingTo] = useState<Message | null>(null);
@@ -89,10 +118,16 @@ export function ThreadView({ person, initial }: { person: Creator; initial: Mess
   const editInputRef = useRef<HTMLInputElement>(null);
   const prevLastIdRef = useRef<number | null>(initial[initial.length - 1]?.id ?? null);
   const prevCountRef = useRef<number>(initial.length);
+  const maxServerIdRef = useRef<number>(
+    initial.reduce((max, m) => (m.id > max ? m.id : max), 0),
+  );
+  const incomingReactRef = useRef<number>(countIncomingReactions(initial));
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showToast = useUi((s) => s.showToast);
   const userId = useSession((s) => s.user?.id ?? null);
+  const followsFlag = useFlag("follows");
+  const followsOn = followsFlag || followsAtLoad;
   const customEmojis = useEmojis((s) => s.items);
   const loadEmojis = useEmojis((s) => s.load);
 
@@ -117,7 +152,21 @@ export function ThreadView({ person, initial }: { person: Creator; initial: Mess
       if (document.hidden) return;
       void callRpc("dm_thread", { p_username: person.username }).then((res) => {
         const thread = res.ok ? readThread(res.data) : null;
-        if (thread) setMessages((have) => mergeMessages(have, thread.messages));
+        if (!thread) return;
+        const fresh = thread.messages;
+        const prevMaxId = maxServerIdRef.current;
+        const hasNewIncoming = fresh.some((m) => m.id > prevMaxId && !m.mine);
+        const nextMaxId = fresh.reduce((max, m) => (m.id > max ? m.id : max), prevMaxId);
+        const nextIncomingReacts = countIncomingReactions(fresh);
+
+        if (hasNewIncoming) {
+          playNotificationSound("dm");
+        } else if (nextIncomingReacts > incomingReactRef.current) {
+          playNotificationSound("notify");
+        }
+        maxServerIdRef.current = nextMaxId;
+        incomingReactRef.current = nextIncomingReacts;
+        setMessages((have) => mergeMessages(have, fresh));
       });
     }, POLL_MS);
     return () => clearInterval(t);
@@ -355,23 +404,92 @@ export function ThreadView({ person, initial }: { person: Creator; initial: Mess
     }
   }
 
+  const backdropStyle = chatTheme ? chatBackdropImages(chatTheme) : undefined;
+
   return (
-    <div className="mx-auto flex h-[calc(100dvh-var(--bottom-bar)-var(--banner,0px))] max-w-[640px] flex-col" data-thread={person.username}>
-      <header className="flex shrink-0 items-center gap-3 border-b border-divider px-4 py-3">
-        <Link href="/messages" aria-label="Back to messages" className="text-[14px] text-text-2 hover:underline">
-          Back
-        </Link>
-        <Link href={`/@${person.username}`} className="flex min-w-0 items-center gap-2">
-          <Avatar name={person.displayName} url={person.avatarUrl} size={36} />
-          <span className="flex min-w-0 items-center gap-1 text-[15px] font-medium text-text">
-            <span className="truncate">{person.displayName}</span>
-            {person.verified && <VerifiedIcon className="h-4 w-4 shrink-0" />}
-          </span>
-        </Link>
+    <div
+      style={backdropStyle}
+      className="relative mx-auto flex h-[calc(100dvh-var(--bottom-bar)-var(--banner,0px))] max-w-[640px] flex-col overflow-hidden transition-colors duration-300"
+      data-thread={person.username}
+    >
+      {chatTheme?.bgImage && (
+        <>
+          <div
+            aria-hidden
+            data-thread-wallpaper
+            className="pointer-events-none absolute inset-0 z-0 scale-105 bg-cover bg-center"
+            style={{
+              backgroundImage: `url(${chatTheme.bgImage})`,
+              filter: chatTheme.bgBlur ? `blur(${chatTheme.bgBlur}px)` : undefined,
+            }}
+          />
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0 z-0"
+            style={{ backgroundColor: `rgba(0, 0, 0, ${chatTheme.bgOverlay ?? DEFAULT_THEME_OVERLAY})` }}
+          />
+        </>
+      )}
+      <header
+        className={`relative z-10 flex shrink-0 items-center justify-between gap-2 border-b py-3 pl-4 pr-14 desk:pr-4 ${
+          chatTheme ? "border-white/10 bg-black/40 text-white backdrop-blur-md" : "border-divider"
+        }`}
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <Link
+            href="/messages"
+            aria-label="Back to messages"
+            className={`text-[14px] hover:underline ${chatTheme ? "text-white/80" : "text-text-2"}`}
+          >
+            Back
+          </Link>
+          <Link href={`/@${person.username}`} className="flex min-w-0 items-center gap-2">
+            <Avatar name={person.displayName} url={person.avatarUrl} size={36} />
+            <span className={`flex min-w-0 items-center gap-1 text-[15px] font-medium ${chatTheme ? "text-white" : "text-text"}`}>
+              <span className="truncate">{person.displayName}</span>
+              {person.verified && <VerifiedIcon className="h-4 w-4 shrink-0" />}
+            </span>
+          </Link>
+          {followsOn && (
+            <FollowButton
+              targetId={person.id}
+              username={person.username}
+              initialFollowing={person.following === true}
+              followsYou={person.followsYou === true}
+              signedIn
+              next={`/messages/${person.username}`}
+              compact
+              className="shrink-0"
+            />
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <NotifySoundsToggle compact />
+          <button
+            type="button"
+            aria-label="Customize chat theme"
+            title="Chat theme"
+            onClick={() => setThemeOpen(true)}
+            data-chat-theme-btn
+            className={`juicy-btn grid h-9 w-9 place-items-center rounded-full transition-colors ${
+              chatTheme
+                ? "bg-white/10 text-white hover:bg-white/20"
+                : "text-text-2 hover:bg-hover hover:text-text"
+            }`}
+          >
+            <span style={chatTheme ? { color: chatTheme.accent } : undefined}>
+              <PaletteIcon className="h-[18px] w-[18px]" />
+            </span>
+          </button>
+        </div>
       </header>
 
-      <ol className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-4" data-messages>
-        {messages.length === 0 && <li className="py-12 text-center text-[14px] text-text-2">Say hi to @{person.username}.</li>}
+      <ol className="thin-scroll relative z-10 min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-4" data-messages>
+        {messages.length === 0 && (
+          <li className={`py-12 text-center text-[14px] ${chatTheme ? "text-white/70" : "text-text-2"}`}>
+            Say hi to @{person.username}.
+          </li>
+        )}
         {messages.map((m) => {
           const isEditing = editingId === m.id;
           const isReactOpen = reactPickerId === m.id;
@@ -392,7 +510,7 @@ export function ThreadView({ person, initial }: { person: Creator; initial: Mess
               >
                 {m.replyTo && (
                   <div className={`mb-1 flex flex-col ${m.mine ? "items-end" : "items-start"}`}>
-                    <span className="mb-0.5 text-[11px] text-text-3">
+                    <span className={`mb-0.5 text-[11px] ${chatTheme ? "text-white/65" : "text-text-3"}`}>
                       {m.mine
                         ? m.replyTo.mine
                           ? "You replied to yourself"
@@ -405,7 +523,10 @@ export function ThreadView({ person, initial }: { person: Creator; initial: Mess
                       type="button"
                       onClick={() => !m.replyTo?.deleted && jumpToMessage(m.replyTo!.id)}
                       disabled={m.replyTo.deleted}
-                      className="max-w-full rounded-xl border-l-2 border-[var(--brand)] bg-hover/80 px-2.5 py-1.5 text-left text-[12px] text-text-2 transition-colors hover:bg-hover disabled:cursor-default disabled:opacity-70"
+                      style={chatTheme ? { borderLeftColor: chatTheme.accent } : undefined}
+                      className={`max-w-full rounded-xl border-l-2 border-[var(--brand)] px-2.5 py-1.5 text-left text-[12px] transition-colors disabled:cursor-default disabled:opacity-70 ${
+                        chatTheme ? "bg-black/35 text-white/85 hover:bg-black/50" : "bg-hover/80 text-text-2 hover:bg-hover"
+                      }`}
                     >
                       {m.replyTo.deleted ? (
                         <span className="italic">Original message unavailable</span>
@@ -549,8 +670,19 @@ export function ThreadView({ person, initial }: { person: Creator; initial: Mess
                     ) : (
                       m.body && (
                         <div
-                          className={`whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-[15px] leading-5 ${
-                            m.mine ? "bg-[var(--brand-strong)] text-white" : "bg-hover text-text"
+                          style={
+                            chatTheme
+                              ? m.mine
+                                ? { backgroundColor: chatTheme.myBubble, color: chatTheme.myText }
+                                : { backgroundColor: chatTheme.theirBubble, color: chatTheme.theirText }
+                              : undefined
+                          }
+                          className={`whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-[15px] leading-5 shadow-sm ${
+                            chatTheme
+                              ? ""
+                              : m.mine
+                                ? "bg-[var(--brand-strong)] text-white"
+                                : "bg-hover text-text"
                           }`}
                         >
                           <RichText text={m.body} emojiMap={m.emojiMap} />
@@ -723,7 +855,7 @@ export function ThreadView({ person, initial }: { person: Creator; initial: Mess
                   </div>
                 )}
 
-                <p className={`mt-0.5 text-[11px] text-text-3 ${m.mine ? "text-right" : ""}`}>
+                <p className={`mt-0.5 text-[11px] ${chatTheme ? "text-white/75" : "text-text-3"} ${m.mine ? "text-right" : ""}`}>
                   {m.pending ? "Sending" : timeAgo(m.createdAt)}
                   {m.editedAt && !m.pending ? " · Edited" : ""}
                 </p>
@@ -735,14 +867,20 @@ export function ThreadView({ person, initial }: { person: Creator; initial: Mess
       </ol>
 
       {error && (
-        <p role="alert" className="px-4 pb-1 text-[13px] text-error">
+        <p role="alert" className="relative z-10 px-4 pb-1 text-[13px] text-error">
           {error}
         </p>
       )}
-      <div className="shrink-0 border-t border-divider p-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+      <div
+        className={`relative z-10 shrink-0 border-t p-3 pb-[max(12px,env(safe-area-inset-bottom))] ${
+          chatTheme ? "border-white/10 bg-black/40 backdrop-blur-md" : "border-divider"
+        }`}
+      >
         {replyingTo && (
           <div className="mb-2 flex items-center gap-2 rounded-xl border border-divider bg-hover px-3 py-2">
-            <ReplyIcon className="h-4 w-4 shrink-0 text-[var(--brand)]" />
+            <span className="shrink-0 text-[var(--brand)]" style={chatTheme ? { color: chatTheme.accent } : undefined}>
+              <ReplyIcon className="h-4 w-4" />
+            </span>
             <div className="min-w-0 flex-1">
               <p className="text-[11px] font-medium text-text-2">
                 Replying to {replyingTo.mine ? "yourself" : `@${person.username}`}
@@ -796,11 +934,30 @@ export function ThreadView({ person, initial }: { person: Creator; initial: Mess
             onChange={(e) => setText(e.target.value)}
             autoComplete="off"
           />
-          <button type="submit" disabled={!text.trim() && !pendingGif} className="btn-primary shrink-0">
+          <button
+            type="submit"
+            disabled={!text.trim() && !pendingGif}
+            style={
+              chatTheme
+                ? { backgroundColor: chatTheme.accent, color: contrastTextForHex(chatTheme.accent) }
+                : undefined
+            }
+            className="btn-primary shrink-0"
+          >
             Send
           </button>
         </form>
       </div>
+
+      {themeOpen && (
+        <ChatThemeSheet
+          onClose={() => setThemeOpen(false)}
+          currentTheme={chatTheme}
+          partnerId={person.id}
+          partnerUsername={person.username}
+          onApply={(next) => setChatTheme(next)}
+        />
+      )}
     </div>
   );
 }

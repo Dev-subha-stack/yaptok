@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Avatar } from "@/components/Avatar";
+import { FollowButton } from "@/components/FollowButton";
 import { ClipGrid } from "@/components/feed/ClipGrid";
 import { SearchIcon, VerifiedIcon } from "@/components/icons";
 import type { Creator, DiscoverData, SearchResults, TagCount } from "@/lib/discover/types";
@@ -44,19 +45,33 @@ function Tags({ tags, linked }: { tags: TagCount[]; linked: boolean }) {
   );
 }
 
-function People({ people }: { people: Creator[] }) {
+function People({ people, signedIn, followsOn, next }: { people: Creator[]; signedIn: boolean; followsOn: boolean; next: string }) {
   return (
     <ul className="-mx-4 flex gap-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0">
       {people.map((p) => (
         <li key={p.id} className="shrink-0">
-          <Link href={`/@${p.username}`} prefetch={false} className="card flex w-[132px] flex-col items-center gap-1.5 px-3 py-4 text-center hover:-translate-y-0.5 hover:border-[var(--nav-active-border)] hover:bg-hover active:scale-95">
-            <Avatar name={p.displayName} url={p.avatarUrl} size={56} />
-            <span className="flex max-w-full items-center gap-1 text-[14px] font-medium text-text">
-              <span className="truncate">@{p.username}</span>
-              {p.verified && <VerifiedIcon className="h-3.5 w-3.5 shrink-0" />}
-            </span>
-            <span className="text-[12px] text-text-2">{compactCount(p.followerCount)} followers</span>
-          </Link>
+          <div className="card flex w-[144px] flex-col items-center gap-2 px-3 py-4 text-center hover:border-[var(--nav-active-border)]">
+            <Link href={`/@${p.username}`} prefetch={false} className="flex w-full flex-col items-center gap-1.5">
+              <Avatar name={p.displayName} url={p.avatarUrl} size={56} />
+              <span className="flex max-w-full items-center gap-1 text-[14px] font-medium text-text">
+                <span className="truncate">@{p.username}</span>
+                {p.verified && <VerifiedIcon className="h-3.5 w-3.5 shrink-0" />}
+              </span>
+              <span className="text-[12px] text-text-2">{compactCount(p.followerCount)} followers</span>
+            </Link>
+            {followsOn && !p.mine && (
+              <FollowButton
+                targetId={p.id}
+                username={p.username}
+                initialFollowing={p.following === true}
+                followsYou={p.followsYou === true}
+                signedIn={signedIn}
+                next={next}
+                compact
+                className="w-full"
+              />
+            )}
+          </div>
         </li>
       ))}
     </ul>
@@ -74,17 +89,22 @@ export function SearchView({
   discover,
   mediaBase,
   tagsOn,
+  signedIn = false,
+  followsOn = false,
 }: {
   q: string;
   results: SearchResults | null;
   discover: DiscoverData | null;
   mediaBase: string | null;
   tagsOn: boolean;
+  signedIn?: boolean;
+  followsOn?: boolean;
 }) {
+  const next = q ? `/search?q=${encodeURIComponent(q)}` : "/search";
   const nothing = results && results.people.length === 0 && results.tags.length === 0 && results.clips.length === 0;
   return (
     <div className="anim-fade-up mx-auto max-w-[960px] px-4 py-6 sm:px-6" data-search>
-      <form method="get" action="/search" role="search" className="relative">
+      <form method="get" action="/search" role="search" className="relative pr-14 desk:pr-0">
         <SearchIcon className="pointer-events-none absolute left-4 top-3.5 h-5 w-5 text-icon" />
         <input
           type="search"
@@ -111,7 +131,7 @@ export function SearchView({
         <>
           {results.people.length > 0 && (
             <Section title="People">
-              <People people={results.people} />
+              <People people={results.people} signedIn={signedIn} followsOn={followsOn} next={next} />
             </Section>
           )}
           {results.tags.length > 0 && (
@@ -136,7 +156,7 @@ export function SearchView({
           )}
           {discover.creators.length > 0 && (
             <Section title="Creators to follow">
-              <People people={discover.creators} />
+              <People people={discover.creators} signedIn={signedIn} followsOn={followsOn} next={next} />
             </Section>
           )}
           {discover.clips.length > 0 && (

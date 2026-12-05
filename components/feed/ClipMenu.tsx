@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { DownloadIcon, FlagIcon, ShieldIcon, TrashIcon } from "@/components/icons";
 import { socialErrorText } from "@/lib/feed/format";
 import { clipDownloadUrl, type Clip } from "@/lib/feed/types";
+import { downloadClipWithWatermark } from "@/lib/feed/watermark";
 import { callRpc, loginUrl } from "@/lib/social/client";
 import { useFeed } from "@/lib/store/feed";
 import { useFlag, useSession } from "@/lib/store/session";
@@ -17,6 +18,7 @@ export function ClipMenu({ clip, signedIn, children }: { clip: Clip; signedIn: b
   const admin = useSession((s) => s.admin);
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [dlPct, setDlPct] = useState<number | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -71,20 +73,30 @@ export function ClipMenu({ clip, signedIn, children }: { clip: Clip; signedIn: b
       {open && (
         <div role="menu" style={{ boxShadow: "var(--menu-shadow)" }} className="anim-menu absolute bottom-14 right-0 z-40 w-[220px] overflow-hidden rounded-2xl border border-divider bg-surface py-1">
           {downloadUrl && (
-            <a
+            <button
               role="menuitem"
-              href={downloadUrl}
-              download
-              onClick={() => {
+              type="button"
+              disabled={dlPct !== null}
+              onClick={async () => {
                 setOpen(false);
-                useUi.getState().showToast("Downloading clip");
+                if (dlPct !== null) return;
+                setDlPct(0);
+                useUi.getState().showToast("Adding YapTok watermark...");
+                try {
+                  const res = await downloadClipWithWatermark(clip, (pct) => setDlPct(pct));
+                  useUi.getState().showToast(res.watermarked ? "Saved clip with YapTok watermark" : "Clip downloaded");
+                } catch {
+                  useUi.getState().showToast("Could not download this clip right now.");
+                } finally {
+                  setDlPct(null);
+                }
               }}
               className={row}
               data-menu-download
             >
               <DownloadIcon className="h-5 w-5 text-icon" />
-              Download video
-            </a>
+              {dlPct !== null ? `Saving ${dlPct}%...` : "Download video"}
+            </button>
           )}
           {canReport && (
             <button

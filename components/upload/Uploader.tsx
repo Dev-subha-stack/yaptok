@@ -7,6 +7,7 @@ import { EmojiGifPicker } from "@/components/rich/EmojiGifPicker";
 import { clipLength } from "@/lib/feed/format";
 import type { PublicSettings } from "@/lib/site/settings-core";
 import { useUpload } from "@/lib/store/upload";
+import { COMPRESS_PRESETS, COMPRESS_PRESET_ORDER } from "@/lib/upload/compress-rules";
 import { ACCEPT, CAPTION_MAX, HASHTAGS_MAX, formatBytes, formatSpeed, parseHashtags, percentDone } from "@/lib/upload/rules";
 import { Recorder } from "./Recorder";
 
@@ -32,11 +33,7 @@ function Step({ title, children }: { title: string; children: ReactNode }) {
 
 /**
  * The upload page: pick or record a clip, write the caption and hashtags,
- * choose the cover frame, post. The file goes straight to storage in parts;
- * then the page follows the encoder until the clip is live.
- *
- * `blocked` says why posting is not possible right now (database not
- * connected, storage not set up): the form still shows, as a preview.
+ * choose the cover frame, compress in the browser, and upload.
  */
 export function Uploader({ settings, recordOn, blocked }: { settings: PublicSettings; recordOn: boolean; blocked: string | null }) {
   const s = useUpload();
@@ -57,8 +54,7 @@ export function Uploader({ settings, recordOn, blocked }: { settings: PublicSett
     requestAnimationFrame(() => captionRef.current?.focus());
   }
 
-  // Leaving the page while a file is on its way would lose it.
-  const busy = s.phase === "signing" || s.phase === "uploading" || s.phase === "finishing";
+  const busy = s.phase === "compressing" || s.phase === "signing" || s.phase === "uploading" || s.phase === "finishing";
   useEffect(() => {
     if (!busy) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -105,9 +101,9 @@ export function Uploader({ settings, recordOn, blocked }: { settings: PublicSett
         </span>
         <h2 className="mt-5 text-[20px] font-medium leading-7 text-text">Post a clip</h2>
         <p className="mt-2 text-[14px] leading-5 text-text-2" data-upload-limits>
-          Vertical works best. Up to {settings.uploadMaxSeconds} seconds and {formatBytes(limits.maxBytes)}.
+          Vertical works best. Up to {settings.uploadMaxSeconds} seconds and {formatBytes(limits.maxBytes)} after compression.
           <br />
-          MP4, MOV, WebM or MKV.
+          MP4, MOV, WebM or MKV, automatically compressed before upload.
         </p>
         <input
           ref={input}
@@ -147,6 +143,7 @@ export function Uploader({ settings, recordOn, blocked }: { settings: PublicSett
 
   if (s.phase === "editing") {
     const tags = parseHashtags(s.hashtagsText);
+    const activePreset = COMPRESS_PRESETS[s.preset];
     return (
       <div className="anim-fade-up grid gap-6 desk:grid-cols-[280px_1fr]" data-upload-form>
         <div>
@@ -181,7 +178,6 @@ export function Uploader({ settings, recordOn, blocked }: { settings: PublicSett
               onChange={(e) => {
                 const at = Number(e.target.value);
                 s.edit({ coverAt: at });
-                // Show the frame the person is choosing.
                 if (preview.current) {
                   preview.current.pause();
                   preview.current.currentTime = at;
@@ -252,6 +248,60 @@ export function Uploader({ settings, recordOn, blocked }: { settings: PublicSett
             </span>
           </label>
 
+          <section className="rounded-2xl border border-divider bg-hover/60 p-3.5" data-compression-panel>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-[13px] font-medium text-text">Client compression</p>
+                <p className="text-[12px] text-text-2">{activePreset.description}</p>
+              </div>
+              {s.compressState === "running" ? (
+                <span className="text-[12px] font-medium text-[var(--brand)] tabular-nums">
+                  Compressing {s.compressProgress}%
+                </span>
+              ) : s.compressState === "done" && s.savedPercent > 0 && s.compressedBytes !== null ? (
+                <span className="rounded-md bg-[color-mix(in_srgb,var(--ok)_16%,transparent)] px-2 py-0.5 text-[12px] font-semibold text-ok tabular-nums" data-compression-savings>
+                  {formatBytes(s.originalBytes)} -&gt; {formatBytes(s.compressedBytes)} (-{s.savedPercent}%)
+                </span>
+              ) : (
+                <span className="text-[12px] text-text-2 tabular-nums">
+                  {formatBytes(s.total)}
+                </span>
+              )}
+            </div>
+
+            <div className="mt-2.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4" role="group" aria-label="Compression quality">
+              {COMPRESS_PRESET_ORDER.map((id) => {
+                const p = COMPRESS_PRESETS[id];
+                const selected = s.preset === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => s.setPreset(id)}
+                    aria-pressed={selected}
+                    data-compress-preset={id}
+                    className={`rounded-xl border px-2.5 py-2 text-left transition-colors ${
+                      selected
+                        ? "border-[var(--brand)] bg-surface text-text"
+                        : "border-divider bg-transparent text-text-2 hover:bg-surface/60 hover:text-text"
+                    }`}
+                  >
+                    <span className="block text-[12px] font-semibold">{p.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {s.compressState === "running" && (
+              <div className="mt-2.5">
+                <Bar value={s.compressProgress} />
+              </div>
+            )}
+            {s.compressNote && (
+              <p className="mt-2 text-[12px] text-text-2">{s.compressNote}</p>
+            )}
+          </section>
+
           <fieldset>
             <legend className="mb-1.5 text-[13px] font-medium text-text">Who can see it</legend>
             <div className="flex gap-2">
@@ -272,6 +322,11 @@ export function Uploader({ settings, recordOn, blocked }: { settings: PublicSett
             </div>
           </fieldset>
 
+          {s.error && (
+            <p role="alert" className="rounded-xl border border-divider bg-hover px-4 py-3 text-[13px] text-error" data-upload-inline-error>
+              {s.error}
+            </p>
+          )}
           {blocked && (
             <p role="status" className="rounded-xl border border-divider bg-hover px-4 py-3 text-[14px] text-text" data-upload-blocked>
               {blocked}
@@ -279,7 +334,7 @@ export function Uploader({ settings, recordOn, blocked }: { settings: PublicSett
           )}
           <div className="flex flex-wrap items-center gap-2 pt-2">
             <button type="button" onClick={() => s.post()} disabled={blocked !== null} className="btn-primary min-w-[120px]" data-upload-post>
-              Post
+              {s.compressState === "running" ? "Compress & post" : "Post"}
             </button>
             <button type="button" onClick={() => s.reset()} className="btn-ghost">
               Discard
@@ -294,14 +349,28 @@ export function Uploader({ settings, recordOn, blocked }: { settings: PublicSett
   }
 
   if (busy) {
-    const pct = percentDone(s.sent, s.total);
+    const pct = s.phase === "compressing" ? s.compressProgress : percentDone(s.sent, s.total);
+    const title =
+      s.phase === "compressing"
+        ? "Compressing your clip"
+        : s.phase === "finishing"
+          ? "Almost there"
+          : "Uploading your clip";
     return (
-      <Step title={s.phase === "finishing" ? "Almost there" : "Uploading your clip"}>
+      <Step title={title}>
         <Bar value={s.phase === "signing" ? null : pct} />
         <p>
-          {s.phase === "signing" ? "Getting ready" : `${pct}% · ${formatBytes(s.sent)} of ${formatBytes(s.total)}${s.speed > 0 ? ` · ${formatSpeed(s.speed)}` : ""}`}
+          {s.phase === "compressing"
+            ? `${pct}% · ${COMPRESS_PRESETS[s.preset].label} (${formatBytes(s.originalBytes)})`
+            : s.phase === "signing"
+              ? "Getting ready"
+              : `${pct}% · ${formatBytes(s.sent)} of ${formatBytes(s.total)}${s.speed > 0 ? ` · ${formatSpeed(s.speed)}` : ""}`}
         </p>
-        <p>Keep this page open until the upload is done.</p>
+        <p>
+          {s.phase === "compressing"
+            ? "Shrinking your video in the browser before uploading."
+            : "Keep this page open until the upload is done."}
+        </p>
         <button type="button" onClick={() => void s.cancel()} className="btn-ghost">
           Cancel
         </button>

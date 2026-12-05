@@ -59,18 +59,34 @@ export function useSave(signedIn: boolean) {
 export function useFollow(signedIn: boolean, next: string) {
   const router = useRouter();
   return useCallback(
-    async (authorId: string, following: boolean, onChange: (following: boolean, followerCount?: number) => void) => {
-      if (!signedIn) return router.push(loginUrl(next));
+    async (
+      authorId: string,
+      following: boolean,
+      onChange: (following: boolean, followerCount?: number, followsYou?: boolean) => void,
+    ): Promise<boolean> => {
+      if (!signedIn) {
+        router.push(loginUrl(next));
+        return false;
+      }
       const want = !following;
       onChange(want);
       useFeed.getState().setFollowing(authorId, want);
-      const res = await callRpc<{ following: boolean; follower_count: number }>("toggle_follow", { p_user: authorId, p_on: want });
-      if (res.ok) onChange(res.data.following === true, Number(res.data.follower_count) || 0);
-      else {
-        onChange(following);
-        useFeed.getState().setFollowing(authorId, following);
-        useUi.getState().showToast(socialErrorText(res.code));
+      const res = await callRpc<{ following: boolean; follower_count: number; follows_you?: boolean }>("toggle_follow", {
+        p_user: authorId,
+        p_on: want,
+      });
+      if (res.ok) {
+        onChange(
+          res.data.following === true,
+          Number(res.data.follower_count) || 0,
+          res.data.follows_you === true,
+        );
+        return true;
       }
+      onChange(following);
+      useFeed.getState().setFollowing(authorId, following);
+      useUi.getState().showToast(socialErrorText(res.code));
+      return false;
     },
     [signedIn, next, router],
   );

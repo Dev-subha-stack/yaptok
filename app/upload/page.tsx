@@ -42,7 +42,7 @@ async function UploadGate() {
 export default function UploadPage() {
   return (
     <div className="mx-auto max-w-[900px] px-4 py-6 sm:px-6">
-      <div className="mb-6 flex items-center justify-between">
+      <div className="mb-6 flex items-center justify-between pr-14 desk:pr-0">
         <h1 className="text-[24px] font-medium leading-8 text-text">Upload</h1>
         <Link href="/" className="text-[14px] text-text-2 hover:underline">
           Back to the feed

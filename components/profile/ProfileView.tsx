@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Avatar } from "@/components/Avatar";
-import { useFollow } from "@/components/feed/useSocial";
+import { FollowButton } from "@/components/FollowButton";
 import { ClipGrid } from "@/components/feed/ClipGrid";
 import { ChartIcon, ClipIcon, VerifiedIcon } from "@/components/icons";
 import { RichText } from "@/components/rich/RichText";
@@ -48,6 +48,8 @@ export function ProfileView({
   profile,
   clips,
   following: followingAtLoad,
+  followsYou: followsYouAtLoad = false,
+  followsOn = false,
   mine,
   mediaBase,
   signedIn,
@@ -57,6 +59,8 @@ export function ProfileView({
   profile: Profile;
   clips: Clip[];
   following: boolean;
+  followsYou?: boolean;
+  followsOn?: boolean;
   mine: boolean;
   mediaBase: string | null;
   signedIn: boolean;
@@ -64,24 +68,30 @@ export function ProfileView({
   /** The owner's Liked and Saved tabs. */
   tabsOn?: boolean;
 }) {
-  const follows = useFlag("follows");
+  const followsFlag = useFlag("follows");
+  const follows = followsFlag || followsOn;
   const upload = useFlag("upload");
   const lists = useFlag("follow_lists");
   const messagesOn = useFlag("messages");
   const [following, setFollowing] = useState(followingAtLoad);
+  const [followsYou, setFollowsYou] = useState(followsYouAtLoad);
   const [followers, setFollowers] = useState(profile.followerCount);
-  const toggleFollow = useFollow(signedIn, `/@${profile.username}`);
 
   return (
     <div className="anim-fade-up mx-auto max-w-[960px] px-4 py-6 sm:px-6" data-profile={profile.username}>
-      <header className="flex flex-col items-center gap-4 text-center sm:flex-row sm:items-start sm:gap-6 sm:text-left">
+      <header className="flex flex-col items-center gap-4 text-center sm:flex-row sm:items-start sm:gap-6 sm:pr-14 sm:text-left desk:pr-0">
         <Avatar name={profile.displayName} url={profile.avatarUrl} size={96} />
         <div className="min-w-0 flex-1">
           <h1 className="flex items-center justify-center gap-1.5 text-[24px] font-bold leading-8 text-text sm:justify-start">
             <span className="truncate">{profile.displayName}</span>
             {profile.verified && <VerifiedIcon className="h-5 w-5 shrink-0" />}
           </h1>
-          <p className="text-[15px] text-text-2">@{profile.username}</p>
+          <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+            <p className="text-[15px] text-text-2">@{profile.username}</p>
+            {!mine && followsYou && (
+              <span className="pill">{following ? "Friends" : "Follows you"}</span>
+            )}
+          </div>
           {profile.bio && (
             <p className="mt-2 whitespace-pre-line text-[14px] leading-5 text-text">
               <RichText text={profile.bio} emojiMap={profile.bioEmojis} />
@@ -112,20 +122,19 @@ export function ProfileView({
           ) : (
             follows &&
             !profile.banned && (
-              <button
-                type="button"
-                data-follow
-                aria-pressed={following}
-                onClick={() =>
-                  void toggleFollow(profile.id, following, (now, count) => {
-                    setFollowing(now);
-                    setFollowers((c) => count ?? Math.max(0, c + (now ? 1 : -1)));
-                  })
-                }
-                className={following ? "btn-ghost min-w-[120px]" : "btn-primary min-w-[120px]"}
-              >
-                {following ? "Following" : "Follow"}
-              </button>
+              <FollowButton
+                targetId={profile.id}
+                username={profile.username}
+                initialFollowing={following}
+                followsYou={followsYou}
+                signedIn={signedIn}
+                next={`/@${profile.username}`}
+                onChange={(now, count, fy) => {
+                  setFollowing(now);
+                  if (typeof fy === "boolean") setFollowsYou(fy);
+                  setFollowers((c) => count ?? Math.max(0, c + (now ? 1 : -1)));
+                }}
+              />
             )
           )}
         </div>

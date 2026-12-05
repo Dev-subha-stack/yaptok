@@ -1,4 +1,7 @@
 import { NextResponse } from "next/server";
+import { invalidateFlagsCache } from "@/lib/flags";
+import { invalidateSettingsCache } from "@/lib/site/settings";
+import { invalidateUserCache } from "@/src/db/users.ts";
 import { getAuthFromRequest } from "@/src/lib/auth-server.ts";
 import { RpcError } from "@/src/db/errors.ts";
 import {
@@ -23,6 +26,7 @@ import {
   recordShare,
   recordView,
   sendMessage,
+  setChatTheme,
   submitReport,
   toggleCommentLike,
   toggleFollow,
@@ -151,6 +155,14 @@ export async function POST(request: Request) {
       case "react_message":
         data = await reactMessage(uid, Number(args.p_id), str(args.p_emoji));
         break;
+      case "set_chat_theme":
+        data = await setChatTheme(
+          uid,
+          typeof args.p_partner === "string" ? args.p_partner : null,
+          args.p_theme,
+          args.p_scope === "global" ? "global" : "thread",
+        );
+        break;
       case "available_emojis":
         data = await queryAvailableEmojis(uid);
         break;
@@ -158,7 +170,7 @@ export async function POST(request: Request) {
         data = await queryFollowList(
           uid,
           str(args.p_username),
-          args.p_kind === "following" ? "following" : "followers",
+          args.p_kind === "following" ? "following" : args.p_kind === "friends" ? "friends" : "followers",
           typeof args.p_limit === "number" ? args.p_limit : 50,
         );
         break;
@@ -180,9 +192,11 @@ export async function POST(request: Request) {
         break;
       case "set_site_setting":
         data = await adminSetSiteSetting(uid, str(args.p_key), args.p_value);
+        invalidateSettingsCache();
         break;
       case "set_feature_flag":
         data = await adminSetFeatureFlag(uid, str(args.p_key), str(args.p_mode));
+        invalidateFlagsCache();
         break;
       case "admin_remove_comment":
         data = await adminRemoveComment(uid, str(args.p_comment));
@@ -198,12 +212,15 @@ export async function POST(request: Request) {
         break;
       case "admin_set_mark":
         data = await adminSetMark(uid, str(args.p_user), args.p_mark === "invited" ? "invited" : "verified", args.p_on === true);
+        invalidateUserCache(str(args.p_user));
         break;
       case "admin_ban":
         data = await adminBanUser(uid, str(args.p_user), str(args.p_reason));
+        invalidateUserCache(str(args.p_user));
         break;
       case "admin_unban":
         data = await adminUnbanUser(uid, str(args.p_user));
+        invalidateUserCache(str(args.p_user));
         break;
       default:
         return NextResponse.json({ error: { code: "not_found", message: "not_found" } }, { status: 404 });

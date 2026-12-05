@@ -31,7 +31,7 @@ export async function tagState(raw: string): Promise<TagState> {
 export type SearchState =
   | { kind: "no-db" }
   | { kind: "off" }
-  | { kind: "ready"; q: string; results: SearchResults | null; discover: DiscoverData | null; mediaBase: string | null; tagsOn: boolean };
+  | { kind: "ready"; q: string; results: SearchResults | null; discover: DiscoverData | null; mediaBase: string | null; tagsOn: boolean; signedIn: boolean };
 
 /** The search page: results for ?q=, or Discover when nothing is typed. */
 export async function searchState(rawQ: unknown): Promise<SearchState> {
@@ -46,9 +46,9 @@ export async function searchState(rawQ: unknown): Promise<SearchState> {
       q.length < 2 && (await flagOn("discover", id)) ? queryDiscoverPage(id).then((r) => readDiscover(r)) : null,
       flagOn("hashtags", id),
     ]);
-    return { kind: "ready", q, results, discover, mediaBase: mediaBase(), tagsOn };
+    return { kind: "ready", q, results, discover, mediaBase: mediaBase(), tagsOn, signedIn: user !== null };
   } catch (error) {
     console.error("Failed to load search page:", error);
-    return { kind: "ready", q, results: null, discover: null, mediaBase: mediaBase(), tagsOn: false };
+    return { kind: "ready", q, results: null, discover: null, mediaBase: mediaBase(), tagsOn: false, signedIn: user !== null };
   }
 }

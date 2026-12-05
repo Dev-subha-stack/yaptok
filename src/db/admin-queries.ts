@@ -14,6 +14,8 @@ import {
   videos,
 } from "./schema.ts";
 import { isFlagMode } from "@/lib/flags-core";
+import { invalidateFlagsCache } from "@/lib/flags";
+import { invalidateVideoMediaCache } from "./queries.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -347,6 +349,7 @@ export async function adminSetFeatureFlag(userId: string | null, key: string, mo
         details: { from: flag.mode, to: mode },
       });
     });
+    invalidateFlagsCache();
     return { key, mode };
   } catch (error) {
     return wrapDbError(error);
@@ -415,6 +418,7 @@ export async function adminRemoveVideo(userId: string | null, videoId: string, r
         details: reason ? { reason } : {},
       });
     });
+    invalidateVideoMediaCache(videoId);
     return true;
   } catch (error) {
     return wrapDbError(error);
@@ -438,6 +442,7 @@ export async function adminRestoreVideo(userId: string | null, videoId: string) 
         details: {},
       });
     });
+    invalidateVideoMediaCache(videoId);
     return true;
   } catch (error) {
     return wrapDbError(error);
@@ -512,6 +517,7 @@ export async function adminBanUser(userId: string | null, targetId: string, reas
         details: reason ? { reason } : {},
       });
     });
+    invalidateVideoMediaCache();
     return true;
   } catch (error) {
     return wrapDbError(error);

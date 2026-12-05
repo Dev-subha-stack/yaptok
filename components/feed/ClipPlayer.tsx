@@ -4,6 +4,7 @@ import type Hls from "hls.js";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { HeartIcon, PlayIcon } from "@/components/icons";
 import { clipLength } from "@/lib/feed/format";
+import { LARGE_BURST_SPARKLES } from "@/lib/feed/like-burst";
 import { DOUBLE_TAP_MS, FAST_RATE, HOLD_MS, holdAction, isDoubleTap, movedTooFar, scrubTime, type HoldAction } from "@/lib/feed/gestures";
 
 /** Safari (desktop and iOS) plays HLS itself; everybody else gets hls.js. */
@@ -34,6 +35,8 @@ export function ClipPlayer({
   cover = true,
   gestures = false,
   scrub = false,
+  mediaMissing = false,
+  mine = false,
   ref,
   onWatched,
   onDoubleTap,
@@ -49,6 +52,9 @@ export function ClipPlayer({
   gestures?: boolean;
   /** The bar can be dragged (the scrub flag). */
   scrub?: boolean;
+  /** True when the clip row exists but its file is missing from server storage. */
+  mediaMissing?: boolean;
+  mine?: boolean;
   ref?: Ref<ClipPlayerHandle>;
   /** Called with the seconds played when the clip leaves the screen. */
   onWatched?: (seconds: number) => void;
@@ -60,6 +66,9 @@ export function ClipPlayer({
   const [paused, setPaused] = useState(false);
   const [progress, setProgress] = useState(0);
   const [failed, setFailed] = useState(false);
+  const [reloadSeq, setReloadSeq] = useState(0);
+  const autoRetriedRef = useRef(false);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [held, setHeld] = useState<HoldAction | null>(null);
   const [bursts, setBursts] = useState<Burst[]>([]);
   const [scrubbing, setScrubbing] = useState<{ at: number; total: number } | null>(null);
@@ -68,20 +77,33 @@ export function ClipPlayer({
   const burstSeq = useRef(0);
   const single = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const swallowClick = useRef(false);
-  const open = mode !== "poster" && src !== null;
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const open = mode !== "poster" && src !== null && !mediaMissing;
   const active = mode === "active";
+  const isHls = src !== null && isHlsSource(src);
+  const directSrc = open && !isHls ? src : undefined;
+  const frameReady = Boolean(src && loadedSrc === src);
 
-  // Open the stream for the clip on screen and the next one; let it go otherwise.
+  useEffect(() => {
+    autoRetriedRef.current = false;
+  }, [src]);
+
+  // Open HLS playlists via hls.js or native Safari; direct MP4/WebM streams bind immediately on <video src>.
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !open || !src) return;
     let hls: Hls | null = null;
     let cancelled = false;
-    setFailed(false);
 
-    if (!isHlsSource(src) || preferNative(video)) {
+    if (!isHls || preferNative(video)) {
       video.preload = "auto";
-      video.src = src;
+      if (isHls) {
+        video.src = src;
+      }
+      if (reloadSeq > 0) {
+        video.src = src;
+        video.load();
+      }
     } else {
       void import("hls.js").then(({ default: HlsClass }) => {
         if (cancelled) return;
@@ -102,13 +124,16 @@ export function ClipPlayer({
     }
     return () => {
       cancelled = true;
+      clearTimeout(retryTimerRef.current);
       video.pause();
-      hls?.destroy();
-      video.removeAttribute("src");
-      video.load();
+      if (hls) {
+        hls.destroy();
+        video.removeAttribute("src");
+        video.load();
+      }
       setProgress(0);
     };
-  }, [open, src]);
+  }, [open, src, isHls, reloadSeq]);
 
   // Play while on screen; pause and rewind when it is the one waiting.
   useEffect(() => {
@@ -144,7 +169,7 @@ export function ClipPlayer({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, open]);
+  }, [active, open, src, reloadSeq]);
 
   useEffect(() => {
     if (videoRef.current) videoRef.current.muted = muted;
@@ -192,24 +217,55 @@ export function ClipPlayer({
   }
 
   return (
-    <div className="absolute inset-0" data-clip-player={mode}>
+    <div className="absolute inset-0 bg-black" data-clip-player={mode}>
+      {poster && !frameReady && (
+        // eslint-disable-next-line @next/next/no-img-element -- instant poster frame before video decodes
+        <img
+          src={poster}
+          alt=""
+          aria-hidden
+          className={`pointer-events-none absolute inset-0 h-full w-full ${cover ? "object-cover" : "object-contain"}`}
+        />
+      )}
       <video
         ref={videoRef}
+        src={directSrc}
         poster={poster ?? undefined}
+        autoPlay={active && Boolean(directSrc)}
         loop
         playsInline
         muted={muted}
         preload={open ? "auto" : "none"}
-        onPlay={() => setPaused(false)}
+        onLoadedData={() => {
+          if (src) setLoadedSrc(src);
+          setFailed(false);
+        }}
+        onPlaying={() => {
+          if (src) setLoadedSrc(src);
+          setPaused(false);
+          setFailed(false);
+        }}
+        onPlay={() => {
+          setPaused(false);
+          setFailed(false);
+        }}
         onPause={() => setPaused(true)}
-        onError={() => {
-          if (open && src) setFailed(true);
+        onError={(e) => {
+          const el = e.currentTarget;
+          if (!open || !src || !el.getAttribute("src")) return;
+          if (!autoRetriedRef.current && el.error?.code === 2) {
+            autoRetriedRef.current = true;
+            clearTimeout(retryTimerRef.current);
+            retryTimerRef.current = setTimeout(() => setReloadSeq((n) => n + 1), 400);
+            return;
+          }
+          setFailed(true);
         }}
         onTimeUpdate={(e) => {
           const v = e.currentTarget;
           if (v.duration > 0) setProgress(v.currentTime / v.duration);
         }}
-        className={`h-full w-full bg-black ${cover ? "object-cover" : "object-contain"}`}
+        className={`relative h-full w-full ${cover ? "object-cover" : "object-contain"}`}
       />
       <button
         type="button"
@@ -266,9 +322,32 @@ export function ClipPlayer({
             className="pointer-events-none absolute"
             style={{ left: `${b.x}%`, top: `${b.y}%`, ["--burst-tilt" as string]: `${b.tilt}deg` }}
           >
-            <span className="burst-ring absolute left-1/2 top-1/2 h-24 w-24 rounded-full border-2 border-[var(--brand)]/80" />
+            <span className="burst-ring absolute left-1/2 top-1/2 h-24 w-24 rounded-full border-2 border-[#ff3b7f]/85" />
+            {LARGE_BURST_SPARKLES.map((sp) => (
+              <span
+                key={sp.id}
+                data-like-sparkle
+                className="sparkle-burst pointer-events-none absolute left-1/2 top-1/2"
+                style={{
+                  width: `${sp.size}px`,
+                  height: `${sp.size}px`,
+                  color: sp.color,
+                  ["--sx" as string]: `${sp.dx}px`,
+                  ["--sy" as string]: `${sp.dy}px`,
+                  ["--sparkle-delay" as string]: `${sp.delayMs}ms`,
+                }}
+              >
+                {sp.shape === "star" ? (
+                  <svg viewBox="0 0 12 12" className="h-full w-full fill-current">
+                    <path d="M6 0 7.5 4.5 12 6 7.5 7.5 6 12 4.5 7.5 0 6 4.5 4.5Z" />
+                  </svg>
+                ) : (
+                  <span className="block h-full w-full rounded-full bg-current shadow-[0_0_8px_currentColor]" />
+                )}
+              </span>
+            ))}
             <span className="heart-burst absolute left-1/2 top-1/2">
-              <HeartIcon className="h-24 w-24 text-[var(--brand)] drop-shadow-[0_10px_28px_rgba(252,106,57,0.65)]" />
+              <HeartIcon gradient className="h-24 w-24 drop-shadow-[0_12px_28px_rgba(255,46,99,0.7)]" />
             </span>
           </span>
         ))}
@@ -283,10 +362,29 @@ export function ClipPlayer({
           </span>
         )}
       </button>
-      {(failed || !src) && active && (
-        <p className="over-video pointer-events-none absolute inset-x-6 top-1/2 -translate-y-1/2 text-center text-[14px] text-white">
-          This clip can&apos;t play right now.
-        </p>
+      {(failed || !src || mediaMissing) && active && (
+        <div data-no-swipe className="over-video absolute inset-x-6 top-1/2 z-20 -translate-y-1/2 text-center text-white">
+          <p className="pointer-events-none text-[14px] leading-5">
+            {mediaMissing
+              ? mine
+                ? "This clip's video file was lost on an older container. Delete it or upload it again."
+                : "This clip is no longer available."
+              : "This clip can't play right now."}
+          </p>
+          {!mediaMissing && src && (
+            <button
+              type="button"
+              onClick={() => {
+                autoRetriedRef.current = false;
+                setFailed(false);
+                setReloadSeq((n) => n + 1);
+              }}
+              className="mt-3 rounded-full border border-white/25 bg-black/65 px-4 py-1.5 text-[13px] font-medium text-white backdrop-blur-md hover:bg-black/85"
+            >
+              Tap to retry
+            </button>
+          )}
+        </div>
       )}
       {active && !scrub && (
         <div aria-hidden className="absolute inset-x-0 bottom-0 h-[3px] bg-white/20">

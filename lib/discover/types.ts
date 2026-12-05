@@ -3,7 +3,13 @@
 import { readAuthor, readClips, type Clip, type ClipAuthor } from "../feed/types.ts";
 
 export type TagCount = { tag: string; clips: number };
-export type Creator = ClipAuthor & { followerCount: number; videoCount: number };
+export type Creator = ClipAuthor & {
+  followerCount: number;
+  videoCount: number;
+  following?: boolean;
+  followsYou?: boolean;
+  mine?: boolean;
+};
 
 export type SearchResults = { q: string; people: Creator[]; tags: TagCount[]; clips: Clip[] };
 export type DiscoverData = { tags: TagCount[]; creators: Creator[]; clips: Clip[] };
@@ -25,7 +31,18 @@ export function readCreators(v: unknown): Creator[] {
   return v.flatMap((row) => {
     const author = readAuthor(row);
     const r = rec(row);
-    return author && r ? [{ ...author, followerCount: n(r.follower_count), videoCount: n(r.video_count) }] : [];
+    return author && r
+      ? [
+          {
+            ...author,
+            followerCount: n(r.follower_count),
+            videoCount: n(r.video_count),
+            ...(typeof r.following === "boolean" ? { following: r.following } : {}),
+            ...(typeof r.follows_you === "boolean" ? { followsYou: r.follows_you } : {}),
+            ...(typeof r.mine === "boolean" ? { mine: r.mine } : {}),
+          },
+        ]
+      : [];
   });
 }
 

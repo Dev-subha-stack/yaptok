@@ -11,6 +11,7 @@ export type Notice = {
   createdAt: string;
   unread: boolean;
   actor: ClipAuthor;
+  actorFollowing?: boolean;
   video: { id: string; caption: string; thumbnailUrl: string | null } | null;
   /** The comment or reply itself, for the kinds that have one. */
   comment: string | null;
@@ -32,6 +33,7 @@ export function readNotices(value: unknown): Notice[] {
         createdAt: String(r.created_at ?? ""),
         unread: r.unread === true,
         actor,
+        ...(typeof r.actor_following === "boolean" ? { actorFollowing: r.actor_following } : {}),
         video: v && typeof v.id === "string" ? { id: v.id, caption: typeof v.caption === "string" ? v.caption : "", thumbnailUrl: typeof v.thumbnail_url === "string" ? v.thumbnail_url : null } : null,
         comment: typeof r.comment === "string" ? r.comment : null,
       },

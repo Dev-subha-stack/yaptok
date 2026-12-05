@@ -2,7 +2,7 @@
 // mocked and an in-memory database. Presigning is real (it needs no network).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { abortUpload, completeUpload, signUpload } from "../lib/upload/handlers.ts";
+import { abortUpload, completeUpload, proxyUploadPart, signUpload } from "../lib/upload/handlers.ts";
 import { createR2Client, createR2Storage } from "../lib/upload/r2.ts";
 import { PART_SIZE, sourceKey } from "../lib/upload/rules.ts";
 
@@ -169,3 +169,59 @@ test("abort: throws the parts away and marks the clip failed", async () => {
   assert.equal(videos.get(videoId).status, "failed");
   assert.ok(calls.some((c) => c.name === "AbortMultipartUploadCommand"));
 });
+
+test("sign, proxyUploadPart and complete honor custom storage.partSize", async () => {
+  const { ctx, videos } = setup();
+  const customPartSize = 4 * MB;
+  const storedSizes = new Map();
+  ctx.storage = {
+    ...ctx.storage,
+    partSize: customPartSize,
+    uploadPart: async (_key, _uploadId, partNumber, body) => {
+      storedSizes.set(partNumber, body.byteLength);
+      return `"etag-${partNumber}"`;
+    },
+    completeMultipart: async () => undefined,
+    objectSize: async () => 10 * MB,
+  };
+
+  const res = await signUpload({ ...good, bytes: 10 * MB }, ctx);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.partSize, customPartSize);
+  assert.equal(res.body.parts.length, 3);
+
+  const tooBig = await proxyUploadPart(
+    { videoId: res.body.videoId, uploadId: res.body.uploadId, partNumber: 1 },
+    new Uint8Array(customPartSize + 1),
+    ctx,
+  );
+  assert.equal(tooBig.status, 400);
+
+  const p1 = await proxyUploadPart(
+    { videoId: res.body.videoId, uploadId: res.body.uploadId, partNumber: 1 },
+    new Uint8Array(customPartSize),
+    ctx,
+  );
+  const p2 = await proxyUploadPart(
+    { videoId: res.body.videoId, uploadId: res.body.uploadId, partNumber: 2 },
+    new Uint8Array(customPartSize),
+    ctx,
+  );
+  const p3 = await proxyUploadPart(
+    { videoId: res.body.videoId, uploadId: res.body.uploadId, partNumber: 3 },
+    new Uint8Array(2 * MB),
+    ctx,
+  );
+  assert.equal(p1.status, 200);
+  assert.equal(p2.status, 200);
+  assert.equal(p3.status, 200);
+  assert.deepEqual([...storedSizes.values()], [customPartSize, customPartSize, 2 * MB]);
+
+  const done = await completeUpload(
+    { videoId: res.body.videoId, uploadId: res.body.uploadId, parts: [p1.body, p2.body, p3.body] },
+    ctx,
+  );
+  assert.equal(done.status, 200);
+  assert.equal(videos.get(res.body.videoId).status, "uploaded");
+});
+

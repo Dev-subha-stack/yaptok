@@ -25,12 +25,12 @@ export function Sheet({ title, onClose, children, tall }: { title: string; onClo
         aria-label={title}
         data-no-swipe
         data-sheet
-        className={`anim-sheet absolute inset-x-0 bottom-0 z-30 flex flex-col rounded-t-2xl border-t border-divider bg-surface text-text shadow-2xl ${tall ? "h-[70%]" : "max-h-[80%]"}`}
+        className={`anim-sheet absolute inset-x-0 bottom-0 z-30 flex flex-col rounded-t-2xl border-t border-divider bg-surface text-text shadow-2xl ${tall ? "h-[76%]" : "max-h-[82%]"}`}
       >
-        <header className="flex h-12 shrink-0 items-center justify-between border-b border-divider pl-4 pr-1">
-          <h2 className="text-[15px] font-semibold">{title}</h2>
-          <button type="button" aria-label="Close" onClick={onClose} className="juicy-btn grid h-10 w-10 place-items-center rounded-full text-icon hover:bg-hover">
-            <CloseIcon className="h-5 w-5" />
+        <header className="flex h-11 shrink-0 items-center justify-between border-b border-divider pl-4 pr-2">
+          <h2 className="text-[14px] font-semibold">{title}</h2>
+          <button type="button" aria-label="Close" onClick={onClose} className="juicy-btn grid h-8 w-8 place-items-center rounded-full text-icon hover:bg-hover">
+            <CloseIcon className="h-4 w-4" />
           </button>
         </header>
         {children}

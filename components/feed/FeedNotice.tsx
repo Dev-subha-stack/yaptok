@@ -15,7 +15,7 @@ export function FeedNotice({ state, title, children, action }: { state: string; 
         {title && <h1 className="mt-5 text-[20px] font-semibold leading-7 text-text">{title}</h1>}
         {children && <div className="mt-2 text-[14px] leading-5 text-text-2">{children}</div>}
         {action && (
-          <Link href={action.href} prefetch={false} className="btn-primary mt-5">
+          <Link href={action.href} className="btn-primary mt-5">
             {action.label}
           </Link>
         )}

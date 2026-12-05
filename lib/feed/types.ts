@@ -37,8 +37,11 @@ export type Clip = {
   /** What the person asking has done. Always false for a signed out visitor. */
   liked: boolean;
   following: boolean;
+  followsYou?: boolean;
   saved: boolean;
   mine: boolean;
+  /** False when built-in storage confirms the underlying video file is missing. */
+  mediaAvailable?: boolean;
 };
 
 const STATUSES = ["uploading", "uploaded", "processing", "ready", "failed"];
@@ -104,8 +107,10 @@ export function readClip(value: unknown): Clip | null {
     author,
     liked: r.liked === true,
     following: r.following === true,
+    ...(r.follows_you === true ? { followsYou: true } : {}),
     saved: r.saved === true,
     mine: r.mine === true,
+    ...(r.media_available === false ? { mediaAvailable: false } : {}),
   };
 }
 

@@ -3,8 +3,8 @@ import { cleanMediaPath, folderOf, serveMedia } from "@/lib/media/media";
 import { mediaContext } from "@/lib/media/server";
 import { serveDbMediaFile } from "@/lib/storage/db-media";
 import { readR2Config } from "@/lib/upload/env";
-import { queryVideoById } from "@/src/db/queries.ts";
-import { getAuthFromRequest } from "@/src/lib/auth-server.ts";
+import { getCachedPublicVideoMedia, queryVideoMediaAccess } from "@/src/db/queries.ts";
+import { getMediaViewerIdFromRequest } from "@/src/lib/auth-server.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -28,11 +28,20 @@ export async function GET(request: Request, ctx: RouteContext<"/api/media/[video
     return Response.json({ error: "not_found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
   }
 
-  const user = await getAuthFromRequest(request);
-  const row = await queryVideoById(user?.id ?? null, video.toLowerCase()).catch(() => null);
+  const normalizedId = video.toLowerCase();
+  const cachedPublic = getCachedPublicVideoMedia(normalizedId);
+  if (cachedPublic) {
+    const folder = folderOf(cachedPublic.hlsKey);
+    if (folder) {
+      return serveDbMediaFile(request, `${folder}/${file.path}`, false);
+    }
+  }
+
+  const viewerId = await getMediaViewerIdFromRequest(request);
+  const row = await queryVideoMediaAccess(viewerId, normalizedId).catch(() => null);
   const folder = row?.hls_key ? folderOf(String(row.hls_key)) : null;
   if (!row || !folder) {
     return Response.json({ error: "not_found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
   }
-  return serveDbMediaFile(request, `${folder}/${file.path}`, row.mine === true);
+  return serveDbMediaFile(request, `${folder}/${file.path}`, row.is_owner === true);
 }

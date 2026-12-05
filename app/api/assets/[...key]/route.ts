@@ -3,7 +3,7 @@ import { serveDbAsset } from "@/lib/storage/db-media";
 import { readR2Config } from "@/lib/upload/env";
 import { createR2Client } from "@/lib/upload/r2";
 
-const VALID_PREFIX = new Set(["avatars", "emojis"]);
+const VALID_PREFIX = new Set(["avatars", "emojis", "posters", "themes"]);
 const SEGMENT_RE = /^[A-Za-z0-9._-]{1,100}$/;
 const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "webp", "gif"]);
 

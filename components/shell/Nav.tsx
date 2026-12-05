@@ -23,7 +23,6 @@ import {
 } from "@/components/icons";
 import { useSession } from "@/lib/store/session";
 import { useUi } from "@/lib/store/ui";
-import { callRpc } from "@/lib/social/client";
 import { unreadBadge } from "@/lib/social/inbox";
 import { auth } from "@/src/lib/firebase.ts";
 import { setMemoryToken } from "@/src/lib/client-token.ts";
@@ -31,19 +30,8 @@ import { setMemoryToken } from "@/src/lib/client-token.ts";
 type Item = { href: string; label: string; icon: ReactNode; active: boolean; key: string; badge?: string | null };
 
 function useUnreadCounts(inboxOn: boolean, messagesOn: boolean): { inboxUnread: number; dmUnread: number } {
-  const path = usePathname();
   const inboxUnread = useUi((s) => s.unread);
   const dmUnread = useUi((s) => s.dmUnread);
-  useEffect(() => {
-    if (!inboxOn && !messagesOn) return;
-    void Promise.all([
-      inboxOn ? callRpc<number>("inbox_unread") : null,
-      messagesOn ? callRpc<number>("dm_unread") : null,
-    ]).then(([a, b]) => {
-      if (inboxOn && a) useUi.getState().setUnread(a.ok ? Number(a.data) || 0 : 0);
-      if (messagesOn && b) useUi.getState().setDmUnread(b.ok ? Number(b.data) || 0 : 0);
-    });
-  }, [inboxOn, messagesOn, path]);
   return {
     inboxUnread: inboxOn ? inboxUnread : 0,
     dmUnread: messagesOn ? dmUnread : 0,
@@ -179,8 +167,11 @@ export function Logo() {
 }
 
 export function SideRail() {
+  const path = usePathname();
   const router = useRouter();
-  const items = useNavItems();
+  const allItems = useNavItems();
+  const inboxItem = allItems.find((item) => item.key === "inbox") ?? null;
+  const items = allItems.filter((item) => item.key !== "inbox");
   const user = useSession((s) => s.user);
   const flags = useSession((s) => s.flags);
   const theme = useUi((s) => s.theme);
@@ -230,12 +221,11 @@ export function SideRail() {
         </form>
       )}
 
-      <nav aria-label="Main" className="flex-1 space-y-1 px-3 pt-1">
+      <nav aria-label="Main" className="flex-1 space-y-1 overflow-y-auto px-3 pt-1">
         {items.map((item) => (
           <Link
             key={item.key}
             href={item.href}
-            prefetch={false}
             aria-current={item.active ? "page" : undefined}
             className={`group flex h-11 items-center gap-3.5 rounded-full border px-3.5 text-[15px] transition-all duration-200 active:scale-[0.97] ${
               item.active
@@ -254,20 +244,39 @@ export function SideRail() {
 
       {user && (
         <div className="p-3">
-          <div className="flex items-center gap-2.5 rounded-2xl border border-divider bg-white/[0.025] p-2.5 transition-colors hover:border-[var(--nav-active-border)]">
-            <Link href={`/@${user.username}`} className="flex min-w-0 flex-1 items-center gap-2.5">
+          <div className="rounded-2xl border border-divider bg-white/[0.025] p-2.5 transition-colors hover:border-[var(--nav-active-border)]">
+            <Link href={`/@${user.username}`} className="flex min-w-0 items-center gap-2.5">
               <Avatar name={user.displayName} url={user.avatarUrl} size={34} />
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="truncate text-[13px] font-semibold leading-4 text-text">{user.displayName}</p>
                 <p className="truncate text-[11px] leading-4 text-text-2">@{user.username}</p>
               </div>
             </Link>
-            <div className="flex shrink-0 items-center gap-0.5">
+            <div className="mt-2 flex items-center gap-1 border-t border-divider pt-2">
+              {inboxItem && (
+                <Link
+                  href={inboxItem.href}
+                  aria-label="Notifications"
+                  title="Notifications"
+                  aria-current={inboxItem.active ? "page" : undefined}
+                  className={`juicy-btn grid h-8 flex-1 place-items-center rounded-xl transition-colors ${
+                    inboxItem.active ? "bg-hover text-text" : "text-text-2 hover:bg-hover hover:text-text"
+                  }`}
+                >
+                  <span className="relative">
+                    <BellIcon className="h-4 w-4" />
+                    {inboxItem.badge && <Badge text={inboxItem.badge} />}
+                  </span>
+                </Link>
+              )}
               <Link
                 href="/studio"
                 aria-label="Studio"
                 title="Creator Studio"
-                className="juicy-btn grid h-7 w-7 place-items-center rounded-lg text-text-2 hover:bg-hover hover:text-text"
+                aria-current={path === "/studio" ? "page" : undefined}
+                className={`juicy-btn grid h-8 flex-1 place-items-center rounded-xl transition-colors ${
+                  path === "/studio" ? "bg-hover text-text" : "text-text-2 hover:bg-hover hover:text-text"
+                }`}
               >
                 <ChartIcon className="h-4 w-4" />
               </Link>
@@ -275,7 +284,10 @@ export function SideRail() {
                 href="/settings"
                 aria-label="Settings"
                 title="Settings"
-                className="juicy-btn grid h-7 w-7 place-items-center rounded-lg text-text-2 hover:bg-hover hover:text-text"
+                aria-current={path.startsWith("/settings") ? "page" : undefined}
+                className={`juicy-btn grid h-8 flex-1 place-items-center rounded-xl transition-colors ${
+                  path.startsWith("/settings") ? "bg-hover text-text" : "text-text-2 hover:bg-hover hover:text-text"
+                }`}
               >
                 <SettingsIcon className="h-4 w-4" />
               </Link>
@@ -284,7 +296,7 @@ export function SideRail() {
                 onClick={() => void signOut()}
                 aria-label="Sign out"
                 title="Sign out"
-                className="juicy-btn grid h-7 w-7 place-items-center rounded-lg text-text-2 hover:bg-hover hover:text-text"
+                className="juicy-btn grid h-8 flex-1 place-items-center rounded-xl text-text-2 hover:bg-hover hover:text-text"
               >
                 <SignOutIcon className="h-4 w-4" />
               </button>
@@ -296,8 +308,45 @@ export function SideRail() {
   );
 }
 
+export function MobileNotificationsButton() {
+  const path = usePathname();
+  const user = useSession((s) => s.user);
+  const inboxOn = useSession((s) => s.flags.inbox === true);
+  const inboxUnread = useUi((s) => s.unread);
+
+  if (!user || !inboxOn) return null;
+
+  const badge = unreadBadge(inboxUnread);
+  const active = path === "/inbox";
+  const overFeed = path === "/" || path === "/following" || path.startsWith("/v/");
+
+  return (
+    <Link
+      href="/inbox"
+      aria-label="Notifications"
+      title="Notifications"
+      aria-current={active ? "page" : undefined}
+      data-mobile-notifications
+      className={`juicy-btn fixed right-3 top-[calc(var(--banner,0px)+env(safe-area-inset-top,0px)+10px)] z-40 grid h-11 w-11 place-items-center rounded-full border backdrop-blur-md transition-all duration-200 desk:hidden ${
+        active
+          ? "border-[var(--brand)] bg-[var(--brand)] text-white shadow-[0_6px_22px_rgba(252,106,57,0.45)]"
+          : overFeed
+            ? "border-white/15 bg-black/50 text-white shadow-[0_6px_20px_rgba(0,0,0,0.45)] hover:bg-black/70"
+            : "border-divider bg-surface/90 text-text shadow-[0_6px_20px_rgba(0,0,0,0.18)] hover:bg-hover"
+      }`}
+    >
+      <span className="relative">
+        <BellIcon className="h-[22px] w-[22px]" />
+        {badge && <Badge text={badge} />}
+      </span>
+    </Link>
+  );
+}
+
 export function BottomBar() {
-  const items = useNavItems().filter((item) => item.key !== "following" && item.key !== "admin" && item.key !== "studio");
+  const items = useNavItems().filter(
+    (item) => item.key !== "following" && item.key !== "admin" && item.key !== "studio" && item.key !== "inbox",
+  );
   return (
     <nav
       aria-label="Main"
@@ -309,7 +358,6 @@ export function BottomBar() {
           <Link
             key={item.key}
             href={item.href}
-            prefetch={false}
             aria-label="Upload"
             className="juicy-btn mx-1 mt-2 grid h-10 w-12 shrink-0 place-items-center rounded-2xl bg-[var(--brand)] text-white shadow-[0_4px_16px_rgba(252,106,57,0.35)]"
           >
@@ -319,7 +367,6 @@ export function BottomBar() {
           <Link
             key={item.key}
             href={item.href}
-            prefetch={false}
             aria-current={item.active ? "page" : undefined}
             className={`juicy-btn flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 text-[10px] font-medium ${item.active ? "text-text" : "text-text-2"}`}
           >
@@ -327,7 +374,7 @@ export function BottomBar() {
               {item.icon}
               {item.badge && <Badge text={item.badge} />}
             </span>
-            <span className="max-w-full truncate">{item.key === "inbox" ? "Inbox" : item.label}</span>
+            <span className="max-w-full truncate">{item.label}</span>
           </Link>
         ),
       )}
