@@ -33,7 +33,7 @@ export type SyncedUser = {
   admin: boolean;
 };
 
-const USER_CACHE_TTL_MS = 30_000;
+const USER_CACHE_TTL_MS = 180_000;
 const USER_CACHE_MAX = 500;
 type CachedUserEntry = { user: SyncedUser; expiresAt: number };
 const userByIdCache = new Map<string, CachedUserEntry>();

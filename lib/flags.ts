@@ -23,7 +23,7 @@ function fallback(): FlagsResult {
   };
 }
 
-const FLAGS_TTL_MS = 15_000;
+const FLAGS_TTL_MS = 120_000;
 let cachedFlags: { value: FlagsResult; expiresAt: number } | null = null;
 let inflightFlags: Promise<FlagsResult> | null = null;
 
@@ -63,11 +63,11 @@ export const getFlags = cache(async (): Promise<FlagsResult> => {
  */
 export async function flagOn(key: string, userId?: string | null): Promise<boolean> {
   const { flags } = await getFlags();
+  const flag = flags.find((f) => f.key === key);
+  if (!flag || flag.mode === "off") return false;
+  if (flag.mode === "everyone") return true;
   const id = userId === undefined ? ((await getCurrentUser())?.id ?? null) : userId;
-  return evaluateFlag(
-    flags.find((f) => f.key === key),
-    id,
-  );
+  return evaluateFlag(flag, id);
 }
 
 /**

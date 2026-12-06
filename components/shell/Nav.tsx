@@ -157,7 +157,7 @@ function Badge({ text }: { text: string }) {
 
 export function Logo() {
   return (
-    <Link href="/" aria-label="YapTok home" className="group flex h-14 items-center gap-2 px-4">
+    <Link href="/" prefetch={true} aria-label="YapTok home" className="group flex h-14 items-center gap-2 px-4">
       <LogoMark className="h-7 w-7 transition-transform duration-300 ease-out group-hover:scale-110 group-hover:-rotate-6" />
       <span className="text-[21px] font-bold leading-none tracking-[-0.03em] text-text">
         <span className="text-[var(--logo-word)]">Yap</span>Tok
@@ -226,6 +226,7 @@ export function SideRail() {
           <Link
             key={item.key}
             href={item.href}
+            prefetch={true}
             aria-current={item.active ? "page" : undefined}
             className={`group flex h-11 items-center gap-3.5 rounded-full border px-3.5 text-[15px] transition-all duration-200 active:scale-[0.97] ${
               item.active
@@ -245,7 +246,7 @@ export function SideRail() {
       {user && (
         <div className="p-3">
           <div className="rounded-2xl border border-divider bg-white/[0.025] p-2.5 transition-colors hover:border-[var(--nav-active-border)]">
-            <Link href={`/@${user.username}`} className="flex min-w-0 items-center gap-2.5">
+            <Link href={`/@${user.username}`} prefetch={true} className="flex min-w-0 items-center gap-2.5">
               <Avatar name={user.displayName} url={user.avatarUrl} size={34} />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[13px] font-semibold leading-4 text-text">{user.displayName}</p>
@@ -256,6 +257,7 @@ export function SideRail() {
               {inboxItem && (
                 <Link
                   href={inboxItem.href}
+                  prefetch={true}
                   aria-label="Notifications"
                   title="Notifications"
                   aria-current={inboxItem.active ? "page" : undefined}
@@ -271,6 +273,7 @@ export function SideRail() {
               )}
               <Link
                 href="/studio"
+                prefetch={true}
                 aria-label="Studio"
                 title="Creator Studio"
                 aria-current={path === "/studio" ? "page" : undefined}
@@ -282,6 +285,7 @@ export function SideRail() {
               </Link>
               <Link
                 href="/settings"
+                prefetch={true}
                 aria-label="Settings"
                 title="Settings"
                 aria-current={path.startsWith("/settings") ? "page" : undefined}
@@ -323,6 +327,7 @@ export function MobileNotificationsButton() {
   return (
     <Link
       href="/inbox"
+      prefetch={true}
       aria-label="Notifications"
       title="Notifications"
       aria-current={active ? "page" : undefined}
@@ -358,6 +363,7 @@ export function BottomBar() {
           <Link
             key={item.key}
             href={item.href}
+            prefetch={true}
             aria-label="Upload"
             className="juicy-btn mx-1 mt-2 grid h-10 w-12 shrink-0 place-items-center rounded-2xl bg-[var(--brand)] text-white shadow-[0_4px_16px_rgba(252,106,57,0.35)]"
           >
@@ -367,6 +373,7 @@ export function BottomBar() {
           <Link
             key={item.key}
             href={item.href}
+            prefetch={true}
             aria-current={item.active ? "page" : undefined}
             className={`juicy-btn flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 text-[10px] font-medium ${item.active ? "text-text" : "text-text-2"}`}
           >

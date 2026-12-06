@@ -2,6 +2,7 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { and, asc, eq, gte, inArray, lte } from "drizzle-orm";
 import { deleteLocalAsset, localMediaFileExists, localMediaRootExists, serveLocalAsset, serveLocalMediaFile } from "@/lib/storage/local";
+import { HotChunkCache } from "@/lib/storage/hot-cache";
 import type { UploadStorage } from "@/lib/upload/handlers";
 import { db } from "@/src/db/index.ts";
 import { mediaChunks, mediaObjects, mediaUploadParts } from "@/src/db/schema.ts";
@@ -9,7 +10,8 @@ import { mediaChunks, mediaObjects, mediaUploadParts } from "@/src/db/schema.ts"
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CHUNK_SIZE = 1024 * 1024; // 1 MB per PostgreSQL bytea chunk
 const DB_PART_SIZE = 4 * 1024 * 1024; // 4 MB per HTTP upload part to avoid proxy body limits
-const MEDIA_META_TTL_MS = 15_000;
+const MEDIA_META_TTL_MS = 300_000;
+const LOCAL_ROOT_TTL_MS = 60_000;
 
 type MediaObjectMeta = {
   mime: string;
@@ -20,11 +22,24 @@ type MediaObjectMeta = {
 
 const mediaMetaCache = new Map<string, MediaObjectMeta>();
 const existingKeyCache = new Map<string, { exists: boolean; expiresAt: number }>();
+const hotChunkCache = new HotChunkCache();
+let cachedLocalRoot: { exists: boolean; expiresAt: number } | null = null;
+
+async function cachedLocalMediaRootExists(): Promise<boolean> {
+  const now = Date.now();
+  if (cachedLocalRoot && cachedLocalRoot.expiresAt > now) {
+    return cachedLocalRoot.exists;
+  }
+  const exists = await localMediaRootExists();
+  cachedLocalRoot = { exists, expiresAt: now + LOCAL_ROOT_TTL_MS };
+  return exists;
+}
 
 function invalidateMediaMeta(key: string) {
   const clean = key.replace(/^\/+/, "");
   mediaMetaCache.delete(clean);
   existingKeyCache.delete(clean);
+  hotChunkCache.invalidate(clean);
 }
 
 async function getMediaObjectMeta(clean: string): Promise<MediaObjectMeta | null> {
@@ -125,11 +140,27 @@ function streamRangeFromDb(key: string, start: number, end: number): ReadableStr
         controller.close();
         return;
       }
+
+      if (nextOffset === 0) {
+        const cachedChunk0 = hotChunkCache.get(key, 0);
+        if (cachedChunk0 && cachedChunk0.byteLength > 0) {
+          const sliceEnd = Math.min(cachedChunk0.byteLength, end + 1);
+          controller.enqueue(cachedChunk0.subarray(0, sliceEnd));
+          nextOffset = sliceEnd;
+          firstPull = false;
+          if (nextOffset > end) {
+            controller.close();
+          }
+          return;
+        }
+      }
+
       const prevOffset = nextOffset;
-      const chunkLimit = firstPull ? 2 : 6;
+      const chunkLimit = firstPull ? 1 : 4;
       firstPull = false;
       const rows = await db
         .select({
+          chunkIndex: mediaChunks.chunkIndex,
           byteStart: mediaChunks.byteStart,
           byteEnd: mediaChunks.byteEnd,
           data: mediaChunks.data,
@@ -148,6 +179,9 @@ function streamRangeFromDb(key: string, start: number, end: number): ReadableStr
       for (const row of rows) {
         if (cancelled) return;
         const buf = Buffer.isBuffer(row.data) ? row.data : Buffer.from(row.data);
+        if (row.chunkIndex === 0 && row.byteStart === 0) {
+          hotChunkCache.set(key, 0, buf);
+        }
         const sliceStart = Math.max(0, nextOffset - row.byteStart);
         const sliceEnd = Math.min(buf.length, end - row.byteStart + 1);
         if (sliceEnd > sliceStart) {
@@ -404,7 +438,7 @@ export async function existingDbOrLocalMediaKeys(keys: (string | null | undefine
   const newlyFound = new Set(dbRows.map((r) => r.key));
   for (const k of newlyFound) found.add(k);
   const missing = uncached.filter((k) => !newlyFound.has(k));
-  if (missing.length > 0 && (await localMediaRootExists())) {
+  if (missing.length > 0 && (await cachedLocalMediaRootExists())) {
     const localChecks = await Promise.all(missing.map(async (k) => ((await localMediaFileExists(k)) ? k : null)));
     for (const k of localChecks) {
       if (k) {
@@ -455,6 +489,27 @@ export async function serveDbAsset(request: Request, key: string): Promise<Respo
     return new Response(null, { status: 200, headers });
   }
 
+  if (size <= CHUNK_SIZE) {
+    const cachedChunk0 = hotChunkCache.get(clean, 0);
+    if (cachedChunk0 && cachedChunk0.byteLength === size) {
+      const copy = new Uint8Array(cachedChunk0.byteLength);
+      copy.set(cachedChunk0);
+      return new Response(copy, { status: 200, headers });
+    }
+    const [row] = await db
+      .select({ data: mediaChunks.data })
+      .from(mediaChunks)
+      .where(and(eq(mediaChunks.key, clean), eq(mediaChunks.chunkIndex, 0)))
+      .limit(1);
+    if (row) {
+      const buf = Buffer.isBuffer(row.data) ? row.data : Buffer.from(row.data);
+      if (buf.byteLength === size) {
+        hotChunkCache.set(clean, 0, buf);
+        return new Response(new Uint8Array(buf), { status: 200, headers });
+      }
+    }
+  }
+
   const stream = streamRangeFromDb(clean, 0, size - 1);
   return new Response(stream, { status: 200, headers });
 }
@@ -462,7 +517,7 @@ export async function serveDbAsset(request: Request, key: string): Promise<Respo
 export async function serveDbMediaFile(
   request: Request,
   key: string,
-  isOwner: boolean,
+  isPrivate: boolean,
   downloadFilename?: string,
 ): Promise<Response> {
   let clean: string;
@@ -474,7 +529,7 @@ export async function serveDbMediaFile(
 
   const obj = await getMediaObjectMeta(clean);
   if (!obj) {
-    return serveLocalMediaFile(request, clean, isOwner, downloadFilename);
+    return serveLocalMediaFile(request, clean, isPrivate, downloadFilename);
   }
 
   const size = obj.size;
@@ -482,7 +537,7 @@ export async function serveDbMediaFile(
   const ua = request.headers.get("user-agent") ?? "";
   const isSafari = /safari/i.test(ua) && !/chrome|chromium|crios|android|edg/i.test(ua);
   const contentType = !downloadFilename && rawMime === "video/quicktime" && !isSafari ? "video/mp4" : rawMime;
-  const cacheControl = isOwner ? "private, max-age=0, must-revalidate" : "public, max-age=3600";
+  const cacheControl = isPrivate ? "private, max-age=3600" : "public, max-age=86400, stale-while-revalidate=604800";
 
   const withDisposition = (headers: Record<string, string>): Record<string, string> => {
     if (downloadFilename) {

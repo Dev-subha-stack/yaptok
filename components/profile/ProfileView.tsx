@@ -21,7 +21,7 @@ function Stat({ value, label, href }: { value: number; label: string; href?: str
   );
   if (href) {
     return (
-      <Link href={href} prefetch={false} className="rounded-lg px-1 text-center hover:bg-hover" data-stat-link={label}>
+      <Link href={href} className="rounded-lg px-1 text-center hover:bg-hover" data-stat-link={label}>
         {body}
       </Link>
     );
@@ -150,7 +150,6 @@ export function ProfileView({
             <Link
               key={key}
               href={key === "clips" ? `/@${profile.username}` : `/@${profile.username}?tab=${key}`}
-              prefetch={false}
               aria-current={tab === key ? "page" : undefined}
               className={`-mb-px border-b-2 px-4 py-2.5 text-[14px] font-medium ${tab === key ? "border-[var(--brand)] text-text" : "border-transparent text-text-2 hover:text-text"}`}
             >

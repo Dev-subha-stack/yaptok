@@ -2,7 +2,8 @@ import "server-only";
 import { cache } from "react";
 import { connection } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
-import { flagOn } from "@/lib/flags";
+import { getFlags } from "@/lib/flags";
+import { evaluateFlag } from "@/lib/flags-core";
 import { readPublicBase } from "@/lib/media/media";
 import { FEED_PAGE } from "./nav";
 import { readAuthor, readClip, readClips, type Clip, type ClipAuthor } from "./types";
@@ -10,6 +11,10 @@ import { queryFeedPage, queryMyClips, queryProfilePage, queryVideoById } from "@
 
 const cachedVideoById = cache((viewerId: string | null, videoId: string) =>
   queryVideoById(viewerId, videoId.toLowerCase()),
+);
+
+const cachedProfilePage = cache((viewerId: string | null, username: string) =>
+  queryProfilePage(viewerId, username),
 );
 
 /** MEDIA_PUBLIC_URL, read at request time like the other settings. */
@@ -29,17 +34,20 @@ export type FeedSource = "feed_page" | "following_page";
 /** The first page of a feed. Reads the request, so call it inside <Suspense>. */
 export async function feedState(first?: string, source: FeedSource = "feed_page"): Promise<FeedState> {
   await connection();
-  const user = await getCurrentUser();
-  if (!(await flagOn("feed", user?.id ?? null))) return { kind: "off" };
+  const [user, { flags }] = await Promise.all([getCurrentUser(), getFlags()]);
+  const uid = user?.id ?? null;
+  const flagOnSync = (key: string) => evaluateFlag(flags.find((f) => f.key === key), uid);
+  if (!flagOnSync("feed")) return { kind: "off" };
+
+  const followsOn = flagOnSync("follows");
+  const followingFlag = flagOnSync("following");
 
   try {
-    const [feedRows, oneRow, followsOn, followingFlag] = await Promise.all([
+    const [feedRows, oneRow] = await Promise.all([
       source === "following_page" && !user
         ? Promise.resolve([])
-        : queryFeedPage(user?.id ?? null, { source, limit: FEED_PAGE }),
-      first ? cachedVideoById(user?.id ?? null, first) : Promise.resolve(null),
-      flagOn("follows", user?.id ?? null),
-      flagOn("following", user?.id ?? null),
+        : queryFeedPage(uid, { source, limit: FEED_PAGE }),
+      first ? cachedVideoById(uid, first) : Promise.resolve(null),
     ]);
     let clips = readClips(feedRows);
     const lead = readClip(oneRow);
@@ -61,11 +69,12 @@ export type ClipState =
 /** One clip for /v/<id>: its title and share card, and whether it exists at all. */
 export const clipState = cache(async (id: string): Promise<ClipState> => {
   await connection();
-  const user = await getCurrentUser();
-  if (!(await flagOn("feed", user?.id ?? null))) return { kind: "off" };
+  const [user, { flags }] = await Promise.all([getCurrentUser(), getFlags()]);
+  const uid = user?.id ?? null;
+  if (!evaluateFlag(flags.find((f) => f.key === "feed"), uid)) return { kind: "off" };
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return { kind: "missing" };
   try {
-    const row = await cachedVideoById(user?.id ?? null, id.toLowerCase());
+    const row = await cachedVideoById(uid, id.toLowerCase());
     const clip = readClip(row);
     return clip ? { kind: "found", clip } : { kind: "missing" };
   } catch (error) {
@@ -109,14 +118,14 @@ const n = (v: unknown) => Math.max(0, Math.floor(Number(v) || 0));
 /** A creator and their clips for /@username. */
 export const profileState = cache(async (username: string, wanted: ProfileTab = "clips"): Promise<ProfileState> => {
   await connection();
-  const user = await getCurrentUser();
-  if (!(await flagOn("profiles", user?.id ?? null))) return { kind: "off" };
+  const [user, { flags }] = await Promise.all([getCurrentUser(), getFlags()]);
+  const uid = user?.id ?? null;
+  const flagOnSync = (key: string) => evaluateFlag(flags.find((f) => f.key === key), uid);
+  if (!flagOnSync("profiles")) return { kind: "off" };
   if (!/^[A-Za-z0-9_]{3,24}$/.test(username)) return { kind: "missing" };
   try {
-    const [pageRaw, followsOn] = await Promise.all([
-      queryProfilePage(user?.id ?? null, username),
-      flagOn("follows", user?.id ?? null),
-    ]);
+    const pageRaw = await cachedProfilePage(uid, username);
+    const followsOn = flagOnSync("follows");
     const page = pageRaw as {
       profile?: Record<string, unknown>;
       videos?: unknown;
@@ -128,9 +137,9 @@ export const profileState = cache(async (username: string, wanted: ProfileTab = 
     if (!page?.profile || !author) return { kind: "missing" };
     const p = page.profile;
     const mine = page.mine === true;
-    const tabsOn = mine && (await flagOn("saves", user?.id ?? null));
+    const tabsOn = mine && flagOnSync("saves");
     const tab: ProfileTab = tabsOn ? wanted : "clips";
-    const listed = tab === "clips" ? page.videos : await queryMyClips(user?.id ?? null, tab);
+    const listed = tab === "clips" ? page.videos : await queryMyClips(uid, tab);
     const rawBioEmojis =
       p.bio_emojis && typeof p.bio_emojis === "object" && !Array.isArray(p.bio_emojis)
         ? (p.bio_emojis as Record<string, unknown>)

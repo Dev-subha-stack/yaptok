@@ -1,20 +1,18 @@
 "use client";
 
-import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { callRpc } from "@/lib/social/client";
 import { playNotificationSound, unlockNotificationAudio } from "@/lib/sound";
 import { useSession } from "@/lib/store/session";
 import { useUi } from "@/lib/store/ui";
 
-const POLL_MS = 5000;
+const POLL_MS = 12_000;
 
 /**
  * Keeps inbox & DM unread counts fresh across the whole app and plays
  * notification sounds whenever new DMs or activity notifications arrive.
  */
 export function NotificationWatcher() {
-  const path = usePathname();
   const userId = useSession((s) => s.user?.id ?? null);
   const inboxOn = useSession((s) => s.flags.inbox === true);
   const messagesOn = useSession((s) => s.flags.messages === true);
@@ -46,30 +44,34 @@ export function NotificationWatcher() {
 
     const checkCounts = async () => {
       if (cancelled || document.hidden) return;
-      const [inboxRes, dmRes] = await Promise.all([
-        inboxOn ? callRpc<number>("inbox_unread") : Promise.resolve(null),
-        messagesOn ? callRpc<number>("dm_unread") : Promise.resolve(null),
-      ]);
-      if (cancelled) return;
+      const res = await callRpc<{ inbox?: number; dm?: number }>("unread_counts", {
+        inbox: inboxOn,
+        dm: messagesOn,
+      });
+      if (cancelled || !res.ok || !res.data) return;
 
       let playedDm = false;
-      if (messagesOn && dmRes?.ok) {
-        const nextDm = Math.max(0, Number(dmRes.data) || 0);
+      if (messagesOn) {
+        const nextDm = Math.max(0, Number(res.data.dm) || 0);
         if (prevDmRef.current !== null && nextDm > prevDmRef.current) {
           playNotificationSound("dm");
           playedDm = true;
         }
         prevDmRef.current = nextDm;
-        useUi.getState().setDmUnread(nextDm);
+        if (useUi.getState().dmUnread !== nextDm) {
+          useUi.getState().setDmUnread(nextDm);
+        }
       }
 
-      if (inboxOn && inboxRes?.ok) {
-        const nextInbox = Math.max(0, Number(inboxRes.data) || 0);
+      if (inboxOn) {
+        const nextInbox = Math.max(0, Number(res.data.inbox) || 0);
         if (prevInboxRef.current !== null && nextInbox > prevInboxRef.current && !playedDm) {
           playNotificationSound("notify");
         }
         prevInboxRef.current = nextInbox;
-        useUi.getState().setUnread(nextInbox);
+        if (useUi.getState().unread !== nextInbox) {
+          useUi.getState().setUnread(nextInbox);
+        }
       }
     };
 
@@ -82,14 +84,19 @@ export function NotificationWatcher() {
     const onVisible = () => {
       if (!document.hidden) void checkCounts();
     };
+    const onRefresh = () => {
+      void checkCounts();
+    };
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("yaptok:unread-refresh", onRefresh);
 
     return () => {
       cancelled = true;
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("yaptok:unread-refresh", onRefresh);
     };
-  }, [userId, inboxOn, messagesOn, path]);
+  }, [userId, inboxOn, messagesOn]);
 
   return null;
 }

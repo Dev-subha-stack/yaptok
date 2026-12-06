@@ -53,9 +53,13 @@ export function SessionProvider(props: SessionValues) {
         if (!active) return;
         setMemoryToken(token);
         const needsUser = !useSession.getState().user;
+        if (!needsUser && lastSyncedTokenRef.current === null) {
+          lastSyncedTokenRef.current = token;
+          return;
+        }
         if (needsUser || lastSyncedTokenRef.current !== token) {
           const res = await fetch("/api/auth/session", {
-            method: needsUser ? "GET" : "POST",
+            method: "POST",
             credentials: "include",
             headers: { Authorization: `Bearer ${token}` },
           });

@@ -2,8 +2,8 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { adminAuth } from "@/src/lib/firebase-admin.ts";
 import { SESSION_COOKIE_NAME } from "@/src/lib/auth-server.ts";
-import { verifyYapinSessionToken, YAPIN_SESSION_TTL_S } from "@/src/lib/yapin-oauth.ts";
-import { getOrCreateUser, getUserById, type SyncedUser } from "@/src/db/users.ts";
+import { createYapinSessionToken, verifyYapinSessionToken, YAPIN_SESSION_TTL_S } from "@/src/lib/yapin-oauth.ts";
+import { getOrCreateUser, getUserById, getUserByUid, type SyncedUser } from "@/src/db/users.ts";
 
 export function isHttpsRequest(request: Request): boolean {
   const proto = request.headers.get("x-forwarded-proto") ?? "";
@@ -68,12 +68,15 @@ async function syncFromToken(token: string) {
   }
 
   try {
-    const user = await getOrCreateUser(
-      decoded.uid,
-      typeof decoded.email === "string" ? decoded.email : "",
-      typeof decoded.name === "string" ? decoded.name : undefined,
-      typeof decoded.picture === "string" ? decoded.picture : null,
-    );
+    const existing = await getUserByUid(decoded.uid);
+    const user =
+      existing ??
+      (await getOrCreateUser(
+        decoded.uid,
+        typeof decoded.email === "string" ? decoded.email : "",
+        typeof decoded.name === "string" ? decoded.name : undefined,
+        typeof decoded.picture === "string" ? decoded.picture : null,
+      ));
     if (user.banned) return { kind: "banned" as const };
     return { kind: "ok" as const, user };
   } catch (error) {
@@ -105,8 +108,11 @@ export async function GET(request: Request) {
     { user: serializeUser(synced.user), admin: synced.user.admin },
     { headers: { "Cache-Control": "no-store" } },
   );
-  if (bearerToken) {
-    setSessionCookie(res, bearerToken, isHttpsRequest(request));
+  if (bearerToken || !token.startsWith("yt1.")) {
+    const sessionToken = token.startsWith("yt1.")
+      ? token
+      : createYapinSessionToken({ id: synced.user.id, uid: synced.user.uid });
+    setSessionCookie(res, sessionToken, isHttpsRequest(request));
   }
   return res;
 }
@@ -136,7 +142,10 @@ export async function POST(request: Request) {
     user: serializeUser(synced.user),
     admin: synced.user.admin,
   });
-  setSessionCookie(res, token, isHttpsRequest(request));
+  const sessionToken = token.startsWith("yt1.")
+    ? token
+    : createYapinSessionToken({ id: synced.user.id, uid: synced.user.uid });
+  setSessionCookie(res, sessionToken, isHttpsRequest(request));
   return res;
 }
 

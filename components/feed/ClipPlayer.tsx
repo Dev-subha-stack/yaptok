@@ -218,15 +218,6 @@ export function ClipPlayer({
 
   return (
     <div className="absolute inset-0 bg-black" data-clip-player={mode}>
-      {poster && !frameReady && (
-        // eslint-disable-next-line @next/next/no-img-element -- instant poster frame before video decodes
-        <img
-          src={poster}
-          alt=""
-          aria-hidden
-          className={`pointer-events-none absolute inset-0 h-full w-full ${cover ? "object-cover" : "object-contain"}`}
-        />
-      )}
       <video
         ref={videoRef}
         src={directSrc}
@@ -265,14 +256,23 @@ export function ClipPlayer({
           const v = e.currentTarget;
           if (v.duration > 0) setProgress(v.currentTime / v.duration);
         }}
-        className={`relative h-full w-full ${cover ? "object-cover" : "object-contain"}`}
+        className={`relative h-full w-full transition-opacity duration-150 ${poster && !frameReady ? "opacity-0" : "opacity-100"} ${cover ? "object-cover" : "object-contain"}`}
       />
+      {poster && !frameReady && (
+        // eslint-disable-next-line @next/next/no-img-element -- instant poster frame above video until first frame decodes
+        <img
+          src={poster}
+          alt=""
+          aria-hidden
+          className={`pointer-events-none absolute inset-0 z-[1] h-full w-full ${cover ? "object-cover" : "object-contain"}`}
+        />
+      )}
       <button
         type="button"
         aria-label={paused ? "Play" : "Pause"}
         data-clip-tap
         data-held={held ?? undefined}
-        className="absolute inset-0 cursor-pointer select-none [-webkit-touch-callout:none]"
+        className="absolute inset-0 z-[2] cursor-pointer select-none [-webkit-touch-callout:none]"
         onContextMenu={(e) => gestures && e.preventDefault()}
         onPointerDown={(e) => {
           if (!gestures || !active) return;

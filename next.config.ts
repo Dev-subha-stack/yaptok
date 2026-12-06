@@ -3,7 +3,14 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   output: "standalone",
   cacheComponents: true,
-  partialPrefetching: true,
+  partialPrefetching: false,
+  experimental: {
+    staleTimes: {
+      dynamic: 30,
+      static: 180,
+    },
+    dynamicOnHover: true,
+  },
   allowedDevOrigins: ["*.asia-southeast1.run.app", "*.run.app"],
   env: {
     // Baked in at build time so /api/version can report it.

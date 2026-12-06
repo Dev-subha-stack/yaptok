@@ -31,7 +31,6 @@ export function ShareSheet({ clip, signedIn }: { clip: Clip; signedIn: boolean }
   const [people, setPeople] = useState<Creator[]>([]);
   const [sent, setSent] = useState<Record<string, true>>({});
   const [dlPct, setDlPct] = useState<number | null>(null);
-  const [dlPct, setDlPct] = useState<number | null>(null);
   useEffect(() => {
     if (!messagesOn || !me) return;
     let cancelled = false;

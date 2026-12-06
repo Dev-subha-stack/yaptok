@@ -39,7 +39,7 @@ export function FollowingEmpty({
             <ul className="card divide-y divide-divider overflow-hidden">
               {suggested.map((c) => (
                 <li key={c.id} className="flex items-center gap-3 px-3.5 py-2.5">
-                  <Link href={`/@${c.username}`} prefetch={false} className="flex min-w-0 flex-1 items-center gap-3">
+                  <Link href={`/@${c.username}`} className="flex min-w-0 flex-1 items-center gap-3">
                     <Avatar name={c.displayName} url={c.avatarUrl} size={40} />
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-1 text-[14px] font-semibold text-text">
@@ -77,7 +77,7 @@ export function FollowingEmpty({
               Load Following feed
             </button>
           )}
-          <Link href="/" prefetch={false} className={followedCount > 0 ? "btn-ghost" : "btn-primary"}>
+          <Link href="/" className={followedCount > 0 ? "btn-ghost" : "btn-primary"}>
             Find creators in For You
           </Link>
         </div>

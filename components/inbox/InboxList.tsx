@@ -24,11 +24,14 @@ export function InboxList({
   const setUnread = useUi((s) => s.setUnread);
   useEffect(() => {
     // Unread messages stay on the dot until their conversation is opened.
-    void callRpc("inbox_mark_read").then(() => setUnread(messagesUnread ?? 0));
+    void callRpc("inbox_mark_read").then(() => {
+      setUnread(messagesUnread ?? 0);
+      window.dispatchEvent(new Event("yaptok:unread-refresh"));
+    });
   }, [setUnread, messagesUnread]);
 
   const messages = messagesUnread !== null && (
-    <Link href="/messages" prefetch={false} className="card flex items-center justify-between px-4 py-3 text-[15px] font-medium text-text hover:bg-hover" data-messages-link>
+    <Link href="/messages" className="card flex items-center justify-between px-4 py-3 text-[15px] font-medium text-text hover:bg-hover" data-messages-link>
       Messages
       {messagesUnread > 0 ? (
         <span className="grid h-5 min-w-5 place-items-center rounded-full bg-[var(--accent)] px-1.5 text-[11px] font-bold text-black">{messagesUnread}</span>
@@ -62,7 +65,7 @@ export function InboxList({
     <ul className="mt-2 divide-y divide-divider" data-inbox>
       {notices.map((n, i) => (
         <li key={n.id} className="anim-fade-up flex items-center gap-2 rounded-xl px-2 transition-colors hover:bg-hover" style={{ animationDelay: `${Math.min(i, 12) * 28}ms` }}>
-          <Link href={noticeHref(n)} prefetch={false} className="flex min-w-0 flex-1 items-center gap-3 py-3 active:scale-[0.99]" data-notice={n.kind} data-unread={n.unread}>
+          <Link href={noticeHref(n)} className="flex min-w-0 flex-1 items-center gap-3 py-3 active:scale-[0.99]" data-notice={n.kind} data-unread={n.unread}>
             <span className="relative shrink-0">
               <Avatar name={n.actor.displayName} url={n.actor.avatarUrl} size={44} />
               {n.unread && <span aria-label="New" className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-[var(--page)] bg-[var(--accent)]" />}

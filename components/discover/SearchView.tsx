@@ -32,7 +32,7 @@ function Tags({ tags, linked }: { tags: TagCount[]; linked: boolean }) {
         return (
           <li key={t.tag}>
             {linked ? (
-              <Link href={`/tag/${t.tag}`} prefetch={false} className={`${cls} transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--nav-active-border)] hover:bg-hover active:scale-95`}>
+              <Link href={`/tag/${t.tag}`} className={`${cls} transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--nav-active-border)] hover:bg-hover active:scale-95`}>
                 {inner}
               </Link>
             ) : (
@@ -51,7 +51,7 @@ function People({ people, signedIn, followsOn, next }: { people: Creator[]; sign
       {people.map((p) => (
         <li key={p.id} className="shrink-0">
           <div className="card flex w-[144px] flex-col items-center gap-2 px-3 py-4 text-center hover:border-[var(--nav-active-border)]">
-            <Link href={`/@${p.username}`} prefetch={false} className="flex w-full flex-col items-center gap-1.5">
+            <Link href={`/@${p.username}`} className="flex w-full flex-col items-center gap-1.5">
               <Avatar name={p.displayName} url={p.avatarUrl} size={56} />
               <span className="flex max-w-full items-center gap-1 text-[14px] font-medium text-text">
                 <span className="truncate">@{p.username}</span>

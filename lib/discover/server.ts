@@ -2,7 +2,8 @@ import "server-only";
 import { connection } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { mediaBase } from "@/lib/feed/server";
-import { flagOn } from "@/lib/flags";
+import { getFlags } from "@/lib/flags";
+import { evaluateFlag } from "@/lib/flags-core";
 import { cleanQuery, cleanTag, readDiscover, readSearch, readTagPage, type DiscoverData, type SearchResults, type TagPage } from "./types";
 import { queryDiscoverPage, queryHashtagPage, querySearchAll } from "@/src/db/queries.ts";
 
@@ -15,12 +16,13 @@ export type TagState =
 /** One hashtag's page. Reads the request, so call it inside <Suspense>. */
 export async function tagState(raw: string): Promise<TagState> {
   await connection();
-  const user = await getCurrentUser();
-  if (!(await flagOn("hashtags", user?.id ?? null))) return { kind: "off" };
+  const [user, { flags }] = await Promise.all([getCurrentUser(), getFlags()]);
+  const id = user?.id ?? null;
+  if (!evaluateFlag(flags.find((f) => f.key === "hashtags"), id)) return { kind: "off" };
   const tag = cleanTag(raw);
   if (!tag) return { kind: "missing" };
   try {
-    const page = readTagPage(await queryHashtagPage(user?.id ?? null, tag));
+    const page = readTagPage(await queryHashtagPage(id, tag));
     return page ? { kind: "found", page, mediaBase: mediaBase() } : { kind: "missing" };
   } catch (error) {
     console.error("Failed to load hashtag page:", error);
@@ -36,15 +38,17 @@ export type SearchState =
 /** The search page: results for ?q=, or Discover when nothing is typed. */
 export async function searchState(rawQ: unknown): Promise<SearchState> {
   await connection();
-  const user = await getCurrentUser();
+  const [user, { flags }] = await Promise.all([getCurrentUser(), getFlags()]);
   const id = user?.id ?? null;
-  if (!(await flagOn("search", id))) return { kind: "off" };
+  const flagOnSync = (key: string) => evaluateFlag(flags.find((f) => f.key === key), id);
+  if (!flagOnSync("search")) return { kind: "off" };
   const q = cleanQuery(rawQ);
+  const tagsOn = flagOnSync("hashtags");
+  const discoverOn = flagOnSync("discover");
   try {
-    const [results, discover, tagsOn] = await Promise.all([
+    const [results, discover] = await Promise.all([
       q.length >= 2 ? querySearchAll(id, q).then((r) => readSearch(r)) : null,
-      q.length < 2 && (await flagOn("discover", id)) ? queryDiscoverPage(id).then((r) => readDiscover(r)) : null,
-      flagOn("hashtags", id),
+      q.length < 2 && discoverOn ? queryDiscoverPage(id).then((r) => readDiscover(r)) : null,
     ]);
     return { kind: "ready", q, results, discover, mediaBase: mediaBase(), tagsOn, signedIn: user !== null };
   } catch (error) {

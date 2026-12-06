@@ -10,7 +10,6 @@ import {
   shortcodeProblem,
 } from "@/lib/rich/tokens";
 import { THEME_IMAGE_MAX_BYTES } from "@/lib/social/chat-theme";
-import { THEME_IMAGE_MAX_BYTES } from "@/lib/social/chat-theme";
 import { deleteDbAsset, saveDbAsset } from "@/lib/storage/db-media";
 import { readR2Config } from "@/lib/upload/env";
 import { createR2Client } from "@/lib/upload/r2";

@@ -62,9 +62,6 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <MobileNotificationsButton />
         </Suspense>
         <Suspense fallback={null}>
-          <MobileNotificationsButton />
-        </Suspense>
-        <Suspense fallback={null}>
           <BottomBar />
         </Suspense>
         <Suspense fallback={null}>

@@ -135,6 +135,7 @@ export function ThreadView({
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
+    window.dispatchEvent(new Event("yaptok:unread-refresh"));
   }, []);
 
   useEffect(() => {

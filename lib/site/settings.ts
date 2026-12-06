@@ -3,7 +3,7 @@ import { cache } from "react";
 import { DEFAULT_SETTINGS, readSettings, type PublicSettings } from "./settings-core";
 import { querySettings } from "@/src/db/queries.ts";
 
-const SETTINGS_TTL_MS = 30_000;
+const SETTINGS_TTL_MS = 120_000;
 let cachedSettings: { value: PublicSettings; expiresAt: number } | null = null;
 let inflightSettings: Promise<PublicSettings> | null = null;
 

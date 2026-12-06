@@ -2,7 +2,6 @@ import { and, asc, desc, eq, ilike, inArray, isNull, lt, ne, or, sql } from "dri
 import { db } from "./index.ts";
 import { RpcError, wrapDbError } from "./errors.ts";
 import { invalidateUserCache } from "./users.ts";
-import { invalidateUserCache } from "./users.ts";
 import {
   admins,
   commentLikes,
@@ -161,7 +160,7 @@ type PublicMediaCacheEntry = {
   expiresAt: number;
 };
 
-const PUBLIC_MEDIA_CACHE_TTL_MS = 30_000;
+const PUBLIC_MEDIA_CACHE_TTL_MS = 300_000;
 const publicMediaCache = new Map<string, PublicMediaCacheEntry>();
 
 export function invalidateVideoMediaCache(videoId?: string) {
@@ -200,7 +199,10 @@ function cachePublicVideoMedia(videoId: string, ownerId: string, hlsKey: string,
 async function buildVideoCards(
   videoRows: (typeof videos.$inferSelect)[],
   viewerId: string | null,
-  opts?: { knownOwners?: Map<string, typeof profiles.$inferSelect> },
+  opts?: {
+    knownOwners?: Map<string, typeof profiles.$inferSelect>;
+    knownFollows?: { followingSet: Set<string>; followsYouSet: Set<string> };
+  },
 ) {
   if (videoRows.length === 0) return [];
   const ownerIds = [...new Set(videoRows.map((v) => v.ownerId))];
@@ -226,7 +228,7 @@ async function buildVideoCards(
           .from(saves)
           .where(and(eq(saves.userId, viewerId), inArray(saves.videoId, videoIds)))
       : Promise.resolve([]),
-    queryFollowRelationMaps(viewerId, ownerIds),
+    opts?.knownFollows ? Promise.resolve(opts.knownFollows) : queryFollowRelationMaps(viewerId, ownerIds),
     resolveCustomEmojisMap(videoRows.map((v) => v.caption)),
     checkMedia
       ? existingDbOrLocalMediaKeys(videoRows.map((v) => v.hlsKey || v.sourceKey))
@@ -348,9 +350,11 @@ export async function queryFeedPage(
         .where(and(...conds, isNull(profiles.bannedAt)))
         .orderBy(desc(videos.publishedAt), desc(videos.id))
         .limit(limit);
+      const knownOwners = new Map(rows.map((r) => [r.profiles.id, r.profiles]));
       const cards = await buildVideoCards(
         rows.map((r) => r.videos),
         viewerId,
+        { knownOwners },
       );
       return cards.filter((c) => c.media_available !== false);
     }
@@ -379,9 +383,11 @@ export async function queryFeedPage(
       .where(and(...conds))
       .orderBy(desc(videos.publishedAt), desc(videos.id))
       .limit(limit);
+    const knownOwners = new Map(rows.map((r) => [r.profiles.id, r.profiles]));
     const cards = await buildVideoCards(
       rows.map((r) => r.videos),
       viewerId,
+      { knownOwners },
     );
     return cards.filter((c) => c.media_available !== false);
   } catch (error) {
@@ -399,6 +405,7 @@ export async function queryVideoMediaAccess(viewerId: string | null, videoId: st
         status: cached.status,
         hls_key: cached.hlsKey,
         is_owner: viewerId !== null && cached.ownerId === viewerId,
+        is_public_ready: true,
       };
     }
 
@@ -435,6 +442,7 @@ export async function queryVideoMediaAccess(viewerId: string | null, videoId: st
       status: row.status,
       hls_key: row.hlsKey,
       is_owner: isOwner,
+      is_public_ready: isPublicReady,
     };
   } catch (error) {
     return wrapDbError(error);
@@ -521,7 +529,11 @@ export async function queryProfilePage(viewerId: string | null, rawUsername: str
     ]);
 
     const knownOwners = new Map([[p.id, p]]);
-    const cards = await buildVideoCards(videoRows, viewerId, { knownOwners });
+    const knownFollows = {
+      followingSet: new Set(followRow ? [p.id] : []),
+      followsYouSet: new Set(reverseFollowRow ? [p.id] : []),
+    };
+    const cards = await buildVideoCards(videoRows, viewerId, { knownOwners, knownFollows });
     if (!p.bannedAt) {
       for (const v of videoRows) {
         if (v.visibility === "public" && v.status === "ready" && !v.removedAt && v.hlsKey) {
@@ -555,7 +567,7 @@ export async function queryMyClips(viewerId: string | null, kind: "liked" | "sav
     if (!viewerId) return [];
     const table = kind === "liked" ? likes : saves;
     const rows = await db
-      .select({ video: videos })
+      .select({ video: videos, owner: profiles })
       .from(table)
       .innerJoin(videos, eq(table.videoId, videos.id))
       .innerJoin(profiles, eq(videos.ownerId, profiles.id))
@@ -570,9 +582,11 @@ export async function queryMyClips(viewerId: string | null, kind: "liked" | "sav
       )
       .orderBy(desc(table.createdAt))
       .limit(60);
+    const knownOwners = new Map(rows.map((r) => [r.owner.id, r.owner]));
     const cards = await buildVideoCards(
       rows.map((r) => r.video),
       viewerId,
+      { knownOwners },
     );
     return cards.filter((c) => c.media_available !== false);
   } catch (error) {
@@ -656,7 +670,7 @@ export async function queryHashtagPage(viewerId: string | null, rawTag: string) 
     if (!/^[a-z0-9_]{1,30}$/.test(tag)) return null;
     const tagPattern = `(^|[^A-Za-z0-9_])#${tag}([^A-Za-z0-9_]|$)`;
     const rows = await db
-      .select({ video: videos })
+      .select({ video: videos, owner: profiles })
       .from(videos)
       .innerJoin(profiles, eq(videos.ownerId, profiles.id))
       .where(
@@ -680,9 +694,11 @@ export async function queryHashtagPage(viewerId: string | null, rawTag: string) 
       .orderBy(desc(videos.publishedAt), desc(videos.id))
       .limit(60);
 
+    const knownOwners = new Map(rows.map((r) => [r.owner.id, r.owner]));
     const allCards = await buildVideoCards(
       rows.map((r) => r.video),
       viewerId,
+      { knownOwners },
     );
     const cards = allCards.filter((c) => c.media_available !== false);
     const viewCount = cards.reduce((sum, c) => sum + Number(c.view_count || 0), 0);
@@ -716,7 +732,7 @@ export async function querySearchAll(viewerId: string | null, rawQ: string) {
         .orderBy(desc(profiles.followerCount))
         .limit(12),
       db
-        .select({ video: videos })
+        .select({ video: videos, owner: profiles })
         .from(videos)
         .innerJoin(profiles, eq(videos.ownerId, profiles.id))
         .where(
@@ -740,10 +756,12 @@ export async function querySearchAll(viewerId: string | null, rawQ: string) {
       }
     }
 
+    const knownOwners = new Map(videoRows.map((r) => [r.owner.id, r.owner]));
     const [searchCards, relMaps] = await Promise.all([
       buildVideoCards(
         videoRows.map((r) => r.video),
         viewerId,
+        { knownOwners },
       ).then((cards) => cards.filter((c) => c.media_available !== false)),
       queryFollowRelationMaps(
         viewerId,
@@ -782,7 +800,7 @@ export async function queryDiscoverPage(viewerId: string | null) {
         .orderBy(desc(profiles.followerCount), desc(profiles.videoCount))
         .limit(12),
       db
-        .select({ video: videos })
+        .select({ video: videos, owner: profiles })
         .from(videos)
         .innerJoin(profiles, eq(videos.ownerId, profiles.id))
         .where(
@@ -804,10 +822,12 @@ export async function queryDiscoverPage(viewerId: string | null) {
       }
     }
 
+    const knownOwners = new Map(clipRows.map((r) => [r.owner.id, r.owner]));
     const [discoverCards, relMaps] = await Promise.all([
       buildVideoCards(
         clipRows.map((r) => r.video),
         viewerId,
+        { knownOwners },
       ).then((cards) => cards.filter((c) => c.media_available !== false)),
       queryFollowRelationMaps(
         viewerId,
@@ -1475,11 +1495,11 @@ export async function queryInboxPage(viewerId: string | null) {
 export async function queryInboxUnread(viewerId: string | null) {
   try {
     if (!viewerId) return 0;
-    const rows = await db
-      .select({ id: notifications.id })
+    const [row] = await db
+      .select({ count: sql<number>`count(*)::int` })
       .from(notifications)
       .where(and(eq(notifications.userId, viewerId), isNull(notifications.readAt)));
-    return rows.length;
+    return Math.max(0, Number(row?.count) || 0);
   } catch (error) {
     return wrapDbError(error);
   }
@@ -1547,11 +1567,42 @@ async function queryMessageReactionsMap(viewerId: string, msgIds: number[]) {
 export async function queryDmUnread(viewerId: string | null) {
   try {
     if (!viewerId) return 0;
-    const rows = await db
-      .select({ id: messages.id })
+    const [row] = await db
+      .select({ count: sql<number>`count(*)::int` })
       .from(messages)
       .where(and(eq(messages.receiverId, viewerId), isNull(messages.readAt), isNull(messages.deletedAt)));
-    return rows.length;
+    return Math.max(0, Number(row?.count) || 0);
+  } catch (error) {
+    return wrapDbError(error);
+  }
+}
+
+export async function queryUnreadCounts(
+  viewerId: string | null,
+  opts: { inbox?: boolean; dm?: boolean } = {},
+): Promise<{ inbox: number; dm: number }> {
+  try {
+    if (!viewerId) return { inbox: 0, dm: 0 };
+    const wantInbox = opts.inbox !== false;
+    const wantDm = opts.dm !== false;
+    if (!wantInbox && !wantDm) return { inbox: 0, dm: 0 };
+    if (wantInbox && wantDm) {
+      const res = await db.execute(sql`
+        SELECT
+          (SELECT count(*)::int FROM notifications WHERE user_id = ${viewerId} AND read_at IS NULL) AS inbox,
+          (SELECT count(*)::int FROM messages WHERE receiver_id = ${viewerId} AND read_at IS NULL AND deleted_at IS NULL) AS dm
+      `);
+      const row = (res.rows?.[0] ?? {}) as { inbox?: unknown; dm?: unknown };
+      return {
+        inbox: Math.max(0, Number(row.inbox) || 0),
+        dm: Math.max(0, Number(row.dm) || 0),
+      };
+    }
+    const [inbox, dm] = await Promise.all([
+      wantInbox ? queryInboxUnread(viewerId) : Promise.resolve(0),
+      wantDm ? queryDmUnread(viewerId) : Promise.resolve(0),
+    ]);
+    return { inbox, dm };
   } catch (error) {
     return wrapDbError(error);
   }
@@ -1585,21 +1636,20 @@ export async function queryDmThreads(viewerId: string | null, limit = 40) {
 
     const limitedIds = partnerIds.slice(0, limit);
     if (limitedIds.length === 0) return [];
-    const partnerProfiles = await db
-      .select()
-      .from(profiles)
-      .where(and(inArray(profiles.id, limitedIds), isNull(profiles.bannedAt)));
-    const profileMap = new Map(partnerProfiles.map((p) => [p.id, p]));
-
     const videoOwnerIds = [...new Set(rows.map((r) => r.video?.ownerId).filter((x): x is string => Boolean(x)))];
     const checkMedia = !readR2Config();
     const dmVideoKeys = checkMedia
       ? [...new Set(rows.map((r) => r.video?.hlsKey || r.video?.sourceKey).filter((x): x is string => Boolean(x)))]
       : [];
-    const [videoOwners, availableDmKeys] = await Promise.all([
+    const [partnerProfiles, videoOwners, availableDmKeys] = await Promise.all([
+      db
+        .select()
+        .from(profiles)
+        .where(and(inArray(profiles.id, limitedIds), isNull(profiles.bannedAt))),
       videoOwnerIds.length ? db.select().from(profiles).where(inArray(profiles.id, videoOwnerIds)) : Promise.resolve([]),
       dmVideoKeys.length ? existingDbOrLocalMediaKeys(dmVideoKeys) : Promise.resolve(null),
     ]);
+    const profileMap = new Map(partnerProfiles.map((p) => [p.id, p]));
     const ownerMap = new Map(videoOwners.map((p) => [p.id, p]));
 
     return limitedIds.flatMap((pid) => {

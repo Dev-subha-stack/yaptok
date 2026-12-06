@@ -21,6 +21,7 @@ import {
   queryFeedPage,
   queryFollowList,
   queryInboxUnread,
+  queryUnreadCounts,
   queryVideoComments,
   reactMessage,
   recordShare,
@@ -129,6 +130,12 @@ export async function POST(request: Request) {
         break;
       case "dm_unread":
         data = await queryDmUnread(uid);
+        break;
+      case "unread_counts":
+        data = await queryUnreadCounts(uid, {
+          inbox: args.inbox !== false,
+          dm: args.dm !== false,
+        });
         break;
       case "dm_threads":
         data = await queryDmThreads(uid, typeof args.p_limit === "number" ? args.p_limit : 40);

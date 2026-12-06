@@ -438,21 +438,6 @@
   }
 }
 
-@keyframes sparkle-burst {
-  0% {
-    opacity: 0;
-    transform: translate(-50%, -50%) scale(0.25) rotate(0deg);
-  }
-  24% {
-    opacity: 1;
-    transform: translate(calc(-50% + var(--sx, 0px) * 0.62), calc(-50% + var(--sy, 0px) * 0.62)) scale(1.18) rotate(25deg);
-  }
-  100% {
-    opacity: 0;
-    transform: translate(calc(-50% + var(--sx, 0px)), calc(-50% + var(--sy, 0px))) scale(0.15) rotate(55deg);
-  }
-}
-
 @keyframes sheet-up {
   0% {
     opacity: 0;
@@ -535,10 +520,6 @@
 
 .burst-ring {
   animation: burst-ring 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-.sparkle-burst {
-  animation: sparkle-burst 680ms cubic-bezier(0.16, 1, 0.3, 1) var(--sparkle-delay, 0ms) both;
 }
 
 .sparkle-burst {

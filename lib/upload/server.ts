@@ -1,7 +1,8 @@
 import "server-only";
 import { connection } from "next/server";
 import { getCurrentUser, type CurrentUser } from "@/lib/auth";
-import { flagOn } from "@/lib/flags";
+import { getFlags } from "@/lib/flags";
+import { evaluateFlag } from "@/lib/flags-core";
 import { getSettings } from "@/lib/site/settings";
 import type { PublicSettings } from "@/lib/site/settings-core";
 
@@ -15,16 +16,16 @@ export type UploadPageState =
 /** What /upload should show. Reads the request, so call it inside <Suspense>. */
 export async function uploadPageState(): Promise<UploadPageState> {
   await connection();
-  const settings = await getSettings();
-  const user = await getCurrentUser();
-  if (!(await flagOn("upload", user?.id ?? null))) return { kind: "off" };
+  const [settings, user, { flags }] = await Promise.all([getSettings(), getCurrentUser(), getFlags()]);
+  const uid = user?.id ?? null;
+  if (!evaluateFlag(flags.find((f) => f.key === "upload"), uid)) return { kind: "off" };
   if (!user) return { kind: "signed-out" };
   if (!user.onboarded) return { kind: "not-onboarded" };
   return {
     kind: "ready",
     user,
     configured: true,
-    recordOn: await flagOn("record", user.id),
+    recordOn: evaluateFlag(flags.find((f) => f.key === "record"), user.id),
     settings,
   };
 }

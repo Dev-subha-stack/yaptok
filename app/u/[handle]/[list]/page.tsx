@@ -30,7 +30,6 @@ async function People({ params }: { params: PageProps<"/u/[handle]/[list]">["par
   const tab = (kind: string, label: string) => (
     <Link
       href={`/@${data.username}/${kind}`}
-      prefetch={false}
       aria-current={list === kind ? "page" : undefined}
       className={`-mb-px border-b-2 px-4 py-2.5 text-[14px] font-medium ${list === kind ? "border-[var(--brand)] text-text" : "border-transparent text-text-2 hover:text-text"}`}
     >
@@ -60,7 +59,7 @@ async function People({ params }: { params: PageProps<"/u/[handle]/[list]">["par
         <ul className="mt-2 divide-y divide-divider">
           {people.map((p) => (
             <li key={p.id} className="flex items-center gap-3 rounded-xl px-2 py-2.5 transition-colors hover:bg-hover">
-              <Link href={`/@${p.username}`} prefetch={false} className="flex min-w-0 flex-1 items-center gap-3">
+              <Link href={`/@${p.username}`} className="flex min-w-0 flex-1 items-center gap-3">
                 <Avatar name={p.displayName} url={p.avatarUrl} size={44} />
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1 text-[15px] font-medium text-text">

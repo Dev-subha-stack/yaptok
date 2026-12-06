@@ -1,4 +1,5 @@
-import { flagOn } from "@/lib/flags";
+import { getFlags } from "@/lib/flags";
+import { evaluateFlag } from "@/lib/flags-core";
 import { cleanMediaPath, folderOf, serveMedia } from "@/lib/media/media";
 import { mediaContext } from "@/lib/media/server";
 import { serveDbMediaFile } from "@/lib/storage/db-media";
@@ -17,7 +18,9 @@ export async function GET(request: Request, ctx: RouteContext<"/api/media/[video
     return new Response(result.body, { status: result.status, headers: result.headers });
   }
 
-  if (!(await flagOn("feed"))) {
+  const { flags } = await getFlags();
+  const feedFlag = flags.find((f) => f.key === "feed");
+  if (!feedFlag || feedFlag.mode === "off") {
     return Response.json({ error: "feed_off" }, { status: 403, headers: { "Cache-Control": "no-store" } });
   }
   if (!UUID_RE.test(video)) {
@@ -30,7 +33,7 @@ export async function GET(request: Request, ctx: RouteContext<"/api/media/[video
 
   const normalizedId = video.toLowerCase();
   const cachedPublic = getCachedPublicVideoMedia(normalizedId);
-  if (cachedPublic) {
+  if (cachedPublic && feedFlag.mode === "everyone") {
     const folder = folderOf(cachedPublic.hlsKey);
     if (folder) {
       return serveDbMediaFile(request, `${folder}/${file.path}`, false);
@@ -38,10 +41,22 @@ export async function GET(request: Request, ctx: RouteContext<"/api/media/[video
   }
 
   const viewerId = await getMediaViewerIdFromRequest(request);
+  if (feedFlag.mode === "test" && !evaluateFlag(feedFlag, viewerId)) {
+    return Response.json({ error: "feed_off" }, { status: 403, headers: { "Cache-Control": "no-store" } });
+  }
+
+  if (cachedPublic) {
+    const folder = folderOf(cachedPublic.hlsKey);
+    if (folder) {
+      return serveDbMediaFile(request, `${folder}/${file.path}`, false);
+    }
+  }
+
   const row = await queryVideoMediaAccess(viewerId, normalizedId).catch(() => null);
   const folder = row?.hls_key ? folderOf(String(row.hls_key)) : null;
   if (!row || !folder) {
     return Response.json({ error: "not_found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
   }
-  return serveDbMediaFile(request, `${folder}/${file.path}`, row.is_owner === true);
+  const isPrivateOnly = row.is_public_ready !== true;
+  return serveDbMediaFile(request, `${folder}/${file.path}`, isPrivateOnly);
 }
