@@ -2,16 +2,14 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { onAuthStateChanged } from "firebase/auth";
 import { useSession, type SessionUser } from "@/lib/store/session";
-import { auth } from "@/src/lib/firebase.ts";
-import { getMemoryToken, setMemoryToken } from "@/src/lib/client-token.ts";
+import { getMemoryToken } from "@/src/lib/client-token.ts";
 import { FormSkeleton } from "./AuthCard";
 import { WelcomeForm } from "./WelcomeForm";
 
 /**
- * Fallback for /welcome when the server did not receive a session cookie
- * (for example when third-party cookies are restricted in an embedded frame).
+ * Fallback for /welcome when an embedded browser did not forward the Neon
+ * session cookie. Yapin's signed token remains a supported alternate login.
  */
 export function WelcomeGateClient({ next }: { next: string }) {
   const router = useRouter();
@@ -21,11 +19,12 @@ export function WelcomeGateClient({ next }: { next: string }) {
   useEffect(() => {
     let active = true;
 
-    async function loadFromToken(token: string): Promise<boolean> {
+    async function loadSession(token?: string): Promise<boolean> {
       const res = await fetch("/api/auth/session", {
         method: "GET",
         credentials: "include",
-        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       });
       if (!res.ok) return false;
       const data = (await res.json()) as { user?: SessionUser | null; admin?: boolean };
@@ -39,35 +38,15 @@ export function WelcomeGateClient({ next }: { next: string }) {
       return true;
     }
 
-    const mem = getMemoryToken();
-    if (mem && mem.startsWith("yt1.")) {
-      void loadFromToken(mem).then((ok) => {
-        if (active && !ok) router.replace("/login?next=/welcome");
-      });
-      return () => {
-        active = false;
-      };
-    }
-
-    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
-      if (!active) return;
-      if (!fbUser) {
-        router.replace("/login?next=/welcome");
-        return;
-      }
-      try {
-        const token = await fbUser.getIdToken();
-        if (!active) return;
-        setMemoryToken(token);
-        const ok = await loadFromToken(token);
-        if (active && !ok) router.replace("/login?next=/welcome");
-      } catch {
-        if (active) router.replace("/login?next=/welcome");
-      }
+    const token = getMemoryToken();
+    void loadSession(token?.startsWith("yt1.") ? token : undefined).then((ok) => {
+      if (active && !ok) router.replace("/login?next=/welcome");
+    }).catch(() => {
+      if (active) router.replace("/login?next=/welcome");
     });
+
     return () => {
       active = false;
-      unsubscribe();
     };
   }, [next, router, setUser]);
 
