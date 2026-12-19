@@ -11,7 +11,7 @@ there. You need:
 
 - a [Hetzner Cloud](https://console.hetzner.cloud/) account
 - the Supabase **secret key** (service role) from the
-  [API keys page](https://supabase.com/dashboard/project/_/settings/api-keys)
+  [API keys page](https://console.neon.tech)
 - the R2 bucket the website uploads to, and an R2 API token for it
 - the database migrations applied (step 1 of the website guide)
 
@@ -68,8 +68,8 @@ Paste this and fill in your values after each `=` (every setting is also
 explained in [`worker/.env.example`](../../worker/.env.example)):
 
 ```bash
-SUPABASE_URL=https://<project-ref>.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=
+DATABASE_URL=https://<project-ref>.supabase.co
+=
 R2_ACCOUNT_ID=
 R2_ACCESS_KEY_ID=
 R2_SECRET_ACCESS_KEY=
@@ -86,8 +86,7 @@ Where each value comes from:
 
 | Name | Where to find it |
 | --- | --- |
-| `SUPABASE_URL` | [API keys](https://supabase.com/dashboard/project/_/settings/api-keys), the **Project URL**. The same value as `NEXT_PUBLIC_SUPABASE_URL` on the website. |
-| `SUPABASE_SERVICE_ROLE_KEY` | [API keys](https://supabase.com/dashboard/project/_/settings/api-keys), a **Secret key** (or the legacy `service_role` key) |
+| `` | [API keys](https://console.neon.tech), your Neon PostgreSQL role password, kept only on the encoder host |
 | `R2_ACCOUNT_ID` | the [R2 overview page](https://dash.cloudflare.com/?to=/:account/r2/overview), **Account ID** |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | [Manage R2 API Tokens](https://dash.cloudflare.com/?to=/:account/r2/api-tokens), **Create API token** with **Object Read & Write** on the clip bucket only. A separate token for the encoder makes it easy to revoke. |
 | `R2_BUCKET` | the name of the clip bucket, the same as the website uses |
@@ -103,7 +102,7 @@ matter only when you run the worker by hand without Docker (see
 `worker/.env.example`): `WORK_DIR` is where sources are downloaded and encoded,
 `STATE_DIR` is where the worker keeps the busy marker the update script checks.
 
-**The secret key can read and change everything in the database.** It lives only
+**The database connection string contains a privileged database password.** It lives only
 in this file on this box: never in the repository, never in a chat, and never on
 the website's server. If it ever leaks, roll it on the API keys page and paste
 the new one here.
