@@ -103,18 +103,21 @@ npm run dev                  # http://localhost:3000, "database not connected"
 
 `/admin` shows a read only preview with made up rows in this mode.
 
-To click around a filled site, with a local PostgreSQL (15 or newer) and
-ffmpeg installed, and no accounts anywhere:
+To load sample video/profile data, use a local PostgreSQL (15 or newer) and
+ffmpeg:
 
 ```bash
 export DATABASE_URL=postgresql://postgres@127.0.0.1:5432/postgres
-npm run stack -- --reset --seed      # prints the lines for .env.local, keeps running
+npm run stack -- --reset --seed      # prints local SQL and R2 settings
 npm run dev                          # in a second terminal
 ```
 
-Sign in as `owner@example.com` (the admin) or `mira@example.com`, password
-`yaptok-local`. To try a real upload, also start the encoder with the two
-extra lines the stack printed: `node worker/index.mjs`.
+The local stack seeds demo rows and handles local R2-style uploads. Authentication
+is provided by Neon Managed Better Auth, so set `NEON_AUTH_BASE_URL` and
+`NEON_AUTH_COOKIE_SECRET` from your Neon project before signing in locally.
+The local origin `http://localhost:3000` must be listed in Neon Auth trusted
+origins. The old demo-only `yaptok-local` password is no longer used. To try
+the encoder, start it with the worker `DATABASE_URL` and R2 settings.
 
 ## Run it yourself
 
@@ -128,19 +131,25 @@ extra lines the stack printed: `node worker/index.mjs`.
 3. **Google sign-in.** In Neon Auth, configure your own Google OAuth web client.
    Register the Neon Auth callback URL shown in the Neon Console in Google
    Cloud's authorized redirect URIs, and add your app's origins to trusted origins.
-4. **First admin.** Sign up on your site, then in the SQL editor:
+4. **First admin.** Sign in with Google using the owner's verified email, then in the SQL editor:
    ```sql
    insert into public.admins (user_id, note)
    select id, 'owner' from public.users where email = 'you@example.com';
    ```
-4. **Switch features on** at `/admin`: start with For You feed and Creator pages.
-5. **Uploads.** Make a Cloudflare R2 bucket, add the four `R2_` settings, set
+5. **Switch features on** at `/admin`: start with For You feed and Creator pages.
+6. **Uploads.** Make a Cloudflare R2 bucket, add the four `R2_` settings, set
    up the encoder box ([ops/encoder/README.md](ops/encoder/README.md)), then
    switch on Upload and Processing.
-6. **A server.** [ops/app/README.md](ops/app/README.md) takes you from nothing
+7. **A server.** [ops/app/README.md](ops/app/README.md) takes you from nothing
    to your own domain.
 
 How each feature works: [docs/features.md](docs/features.md). What is built and what comes next: [docs/roadmap.md](docs/roadmap.md).
+
+**Existing accounts:** Firebase password hashes cannot be imported into Neon
+Managed Better Auth. Users with a previously verified Google account can retain
+their YapTok profile when they sign in with the same verified email. Other
+existing users must create new Neon Auth credentials. Do not delete the old
+identity records as part of this migration.
 
 ## Checks
 
