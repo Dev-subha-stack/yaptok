@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // yaptok encoder worker.
 //
-// Polls claim_encode_job every 5 seconds with the Supabase service role key,
+// Polls claim_encode_job every 5 seconds using the Neon PostgreSQL connection,
 // downloads the source from R2, encodes it to HLS (360p, 720p, 1080p as the
 // source allows), makes thumbnails and the preview sprite, uploads it
 // all to R2 under hls/<video>/ and calls encode_done. One job at a time.
@@ -9,7 +9,7 @@
 //
 // Settings come from the environment, see lib/env.mjs and ops/encoder/README.md.
 //   node index.mjs
-import { createDb, createSupabase } from "./lib/db.mjs";
+import { createDb, createPostgresClient } from "./lib/db.mjs";
 import { readConfig } from "./lib/env.mjs";
 import { createLogger } from "./lib/log.mjs";
 import { runLoop, sleep } from "./lib/loop.mjs";
@@ -42,11 +42,17 @@ for (const sig of ["SIGTERM", "SIGINT"]) {
   });
 }
 
-await runLoop({
-  db: createDb(createSupabase(config.supabaseUrl, config.serviceRoleKey)),
+const database = createPostgresClient(config.databaseUrl);
+
+try {
+  await runLoop({
+  db: createDb(database),
   storage: createStorage(createR2Client(config.r2), config.bucket),
   log,
   config,
   stopSignal: stop.signal,
-});
+  });
+} finally {
+  await database.end();
+}
 process.exit(0);
