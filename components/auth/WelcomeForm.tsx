@@ -2,12 +2,11 @@
 
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { signOut as firebaseSignOut } from "firebase/auth";
 import { accountErrorText, birthdateProblem, normalizeUsername } from "@/lib/accounts/validation";
 import { callRpc } from "@/lib/social/client";
 import { useSession } from "@/lib/store/session";
-import { auth } from "@/src/lib/firebase.ts";
 import { setMemoryToken } from "@/src/lib/client-token.ts";
+import { deleteNeonAccount } from "@/app/auth/actions";
 import { BirthdayFields, birthdayValue, emptyBirthday } from "./BirthdayFields";
 import { FieldNote, FormError, TextField } from "./fields";
 import { useUsernameCheck, usernameNote } from "./useUsernameCheck";
@@ -40,9 +39,9 @@ export function WelcomeForm({ suggested, next }: { suggested: string; next: stri
     if (!res.ok) {
       if (res.code === "too_young") {
         await callRpc("delete_account");
+        await deleteNeonAccount();
         setMemoryToken(null);
         setUser(null, false);
-        await firebaseSignOut(auth).catch(() => {});
         await fetch("/api/auth/session", { method: "DELETE", credentials: "include" }).catch(() => {});
         setRefused(true);
         router.refresh();
