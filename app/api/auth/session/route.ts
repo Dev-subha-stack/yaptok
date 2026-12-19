@@ -96,7 +96,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized: Unsupported external session" }, { status: 401 });
   }
 
-  const user = await verifyFirebaseToken(token);
+  const user = await verifyYapinToken(token);
   if (!user) {
     return NextResponse.json({ error: "Unauthorized: Invalid token" }, { status: 401 });
   }
