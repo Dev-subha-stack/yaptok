@@ -1,33 +1,22 @@
 "use client";
 
-import { auth } from "@/src/lib/firebase.ts";
-import { getMemoryToken, setMemoryToken } from "@/src/lib/client-token.ts";
+import { getMemoryToken } from "@/src/lib/client-token.ts";
 
 export type RpcResult<T> = { ok: true; data: T } | { ok: false; code: string };
 
+/** Only Yapin's signed bearer token is forwarded explicitly; Neon Auth uses HttpOnly cookies. */
 async function currentBearerToken(): Promise<string | null> {
-  const mem = getMemoryToken();
-  if (mem) return mem;
-  if (auth.currentUser) {
-    try {
-      const fresh = await auth.currentUser.getIdToken();
-      setMemoryToken(fresh);
-      return fresh;
-    } catch {
-      return null;
-    }
-  }
-  return null;
+  const token = getMemoryToken();
+  return token?.startsWith("yt1.") ? token : null;
 }
 
-/**
- * Calls one of the server RPC actions backed by Cloud SQL and Drizzle.
- */
+/** Calls one of the server RPC actions backed by Neon PostgreSQL and Drizzle. */
 export async function callRpc<T = unknown>(fn: string, args: Record<string, unknown> = {}): Promise<RpcResult<T>> {
   try {
     const token = await currentBearerToken();
     const res = await fetch("/api/rpc", {
       method: "POST",
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
