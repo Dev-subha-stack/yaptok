@@ -1,10 +1,8 @@
 #!/usr/bin/env node
-// A local stand in for Supabase and R2, for development, the screenshots and
-// the end to end checks. It is NOT Supabase: it is one small server that
-// speaks just enough of the same HTTP for this app, on top of a real local
-// PostgreSQL that has the real migrations applied. Row level security, the
-// roles and every database function behave as they will on Supabase, because
-// they are the same SQL running as the same roles.
+// A local PostgreSQL and S3-compatible stand-in for development, screenshots
+// and end-to-end checks. It runs the app's PostgreSQL migrations locally and
+// stores fake uploads in a temp folder. Authentication is handled separately
+// by Neon Managed Better Auth; local test data does not create auth accounts.
 //
 //   node scripts/local-stack.mjs --reset --seed
 //
@@ -465,8 +463,14 @@ export function startServer() {
 }
 
 export const appEnv = () => ({
-  NEXT_PUBLIC_SUPABASE_URL: BASE,
-  NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ANON_KEY,
+  APP_URL: process.env.APP_URL || "http://localhost:3000",
+  DATABASE_URL: dbUrl.toString(),
+  SQL_HOST: dbUrl.hostname,
+  SQL_USER: decodeURIComponent(dbUrl.username),
+  SQL_PASSWORD: decodeURIComponent(dbUrl.password),
+  SQL_DB_NAME: DB_NAME,
+  NEON_AUTH_BASE_URL: process.env.NEON_AUTH_BASE_URL || "",
+  NEON_AUTH_COOKIE_SECRET: process.env.NEON_AUTH_COOKIE_SECRET || "",
   R2_ACCOUNT_ID: "local",
   R2_ACCESS_KEY_ID: "local",
   R2_SECRET_ACCESS_KEY: "local",
@@ -474,7 +478,7 @@ export const appEnv = () => ({
   R2_ENDPOINT: `${BASE}/s3`,
   MEDIA_PUBLIC_URL: `${BASE}/media`,
 });
-export const workerEnv = () => ({ ...appEnv(), SUPABASE_URL: BASE, SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY });
+export const workerEnv = () => ({ DATABASE_URL: dbUrl.toString(), R2_ACCOUNT_ID: "local", R2_ACCESS_KEY_ID: "local", R2_SECRET_ACCESS_KEY: "local", R2_BUCKET: BUCKET, R2_ENDPOINT: `${BASE}/s3`, MEDIA_PUBLIC_URL: `${BASE}/media` });
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   if (flag("--reset")) {
