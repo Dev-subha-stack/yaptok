@@ -25,6 +25,20 @@ export function isHttpsRequest(request: Request): boolean {
   );
 }
 
+/** Sets the legacy Yapin session cookie. Neon Auth sessions use their own
+ * separate signed cookie and are handled by the Managed Better Auth SDK. */
+export function setSessionCookie(res: NextResponse, token: string, https: boolean) {
+  const maxAge = token.startsWith("yt1.") ? YAPIN_SESSION_TTL_S : 60 * 60;
+  res.cookies.set(SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    path: "/",
+    maxAge,
+    sameSite: https ? "none" : "lax",
+    secure: https,
+    ...(https ? { partitioned: true } : {}),
+  });
+}
+
 function serializeUser(user: SyncedUser) {
   return {
     id: user.id,
