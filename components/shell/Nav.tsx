@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
-import { signOut as firebaseSignOut } from "firebase/auth";
 import { Avatar } from "@/components/Avatar";
 import {
   BellIcon,
@@ -22,9 +21,9 @@ import {
   UsersIcon,
 } from "@/components/icons";
 import { useSession } from "@/lib/store/session";
+import { signOutNeon } from "@/app/auth/actions";
 import { useUi } from "@/lib/store/ui";
 import { unreadBadge } from "@/lib/social/inbox";
-import { auth } from "@/src/lib/firebase.ts";
 import { setMemoryToken } from "@/src/lib/client-token.ts";
 
 type Item = { href: string; label: string; icon: ReactNode; active: boolean; key: string; badge?: string | null };
@@ -182,7 +181,7 @@ export function SideRail() {
   async function signOut() {
     setMemoryToken(null);
     useSession.getState().setUser(null, false);
-    await firebaseSignOut(auth).catch(() => {});
+    await signOutNeon().catch(() => ({ ok: false }));
     await fetch("/api/auth/session", { method: "DELETE", credentials: "include" }).catch(() => {});
     router.push("/");
     router.refresh();
