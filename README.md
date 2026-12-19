@@ -80,8 +80,8 @@ clips from `npm run stack -- --seed`.
 ## Not built yet
 
 Search, hashtag pages, sounds, a ranked feed (it is newest first), profile
-pictures, notifications, sign in with other accounts, creator analytics, and
-the legal pages. Their flags are already in the panel, switched off.
+pictures, notifications, creator analytics, and the legal pages. Their flags
+are already in the panel, switched off.
 
 Known limits of what is built: a signed out visitor's view is counted by a key
 their browser keeps, so a determined visitor could count twice; creator and
@@ -118,15 +118,20 @@ extra lines the stack printed: `node worker/index.mjs`.
 
 ## Run it yourself
 
-1. **Database.** Make a [Supabase](https://supabase.com) project. In its SQL
-   editor paste [`supabase/yaptok-all-migrations.sql`](supabase/yaptok-all-migrations.sql)
-   and run it. Details: [supabase/migrations/README.md](supabase/migrations/README.md).
-2. **Settings.** Put the project URL and the publishable key in `.env.local`
-   (see `.env.example`).
-3. **First admin.** Sign up on your site, then in the SQL editor:
+1. **Database.** Use a Neon PostgreSQL project and create the `yaptok`
+   database. Run [`supabase/yaptok-all-migrations.sql`](supabase/yaptok-all-migrations.sql)
+   against it. The SQL is standard PostgreSQL; the historical folder name stays
+   `supabase/` for compatibility.
+2. **Settings.** Set `SQL_HOST`, `SQL_USER`, `SQL_PASSWORD` and
+   `SQL_DB_NAME=yaptok` from Neon. Also set `NEON_AUTH_BASE_URL` and a
+   random `NEON_AUTH_COOKIE_SECRET` of at least 32 characters.
+3. **Google sign-in.** In Neon Auth, configure your own Google OAuth web client.
+   Register the Neon Auth callback URL shown in the Neon Console in Google
+   Cloud's authorized redirect URIs, and add your app's origins to trusted origins.
+4. **First admin.** Sign up on your site, then in the SQL editor:
    ```sql
    insert into public.admins (user_id, note)
-   select id, 'owner' from auth.users where email = 'you@example.com';
+   select id, 'owner' from public.users where email = 'you@example.com';
    ```
 4. **Switch features on** at `/admin`: start with For You feed and Creator pages.
 5. **Uploads.** Make a Cloudflare R2 bucket, add the four `R2_` settings, set
