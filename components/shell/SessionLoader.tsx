@@ -15,7 +15,6 @@ export async function SessionLoader() {
   const [flags, settings] = await Promise.all([evaluateAllFlags(user?.id ?? null), getSettings()]);
   return (
     <SessionProvider
-      config={{ url: "cloudsql", key: "firebase" }}
       user={user ? toSessionUser(user) : null}
       flags={flags}
       admin={user?.admin === true}
