@@ -12,11 +12,11 @@ import { getMemoryToken } from "@/src/lib/client-token.ts";
 export function SessionProvider(props: SessionValues) {
   const setSession = useSession((s) => s.setSession);
   const setUser = useSession((s) => s.setUser);
-  const { config, user, flags, admin, settings, mediaBase } = props;
+  const { user, flags, admin, settings, mediaBase } = props;
 
   useEffect(() => {
-    setSession({ config, user, flags, admin, settings, mediaBase });
-  }, [config, user, flags, admin, settings, mediaBase, setSession]);
+    setSession({ user, flags, admin, settings, mediaBase });
+  }, [user, flags, admin, settings, mediaBase, setSession]);
 
   useEffect(() => {
     let active = true;
