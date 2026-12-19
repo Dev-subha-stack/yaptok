@@ -1,0 +1,51 @@
+name: Refresh Neon migration lockfiles
+
+on:
+  push:
+    branches:
+      - feat/neon-auth-google
+    paths:
+      - package.json
+      - worker/package.json
+      - .github/workflows/refresh-neon-lockfiles.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: neon-lockfiles-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  lockfiles:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+      - name: Regenerate lockfiles from package manifests
+        run: |
+          rm -f package-lock.json bun.lock worker/package-lock.json
+          npm install --package-lock-only --ignore-scripts
+          bun install --lockfile-only
+          npm install --package-lock-only --ignore-scripts --prefix worker
+      - name: Commit lockfiles on the feature branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package-lock.json bun.lock worker/package-lock.json
+          if git diff --cached --quiet; then
+            echo "Lockfiles already match package manifests."
+          else
+            git commit -m "Regenerate package lockfiles for Neon migration"
+            git push origin HEAD:${{ github.ref_name }}
+          fi
