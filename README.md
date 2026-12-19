@@ -19,9 +19,9 @@ desk, and an admin panel where the owner switches features on and off without
 a deploy. It is an independent project with its own name, mark and look (see
 [NOTICE.md](NOTICE.md)).
 
-Built with Next.js 16, React 19, Tailwind 4, zustand and Supabase (Postgres and
-Auth). Clips live on Cloudflare R2, a small ffmpeg worker turns uploads into
-HLS, and hls.js plays them. Dark by default, with a light theme.
+Built with Next.js 16, React 19, Tailwind 4, Zustand, Neon Postgres and
+Neon Managed Better Auth. Clips live on Cloudflare R2, a small ffmpeg worker
+turns uploads into HLS, and hls.js plays them. Dark by default, with a light theme.
 
 | The feed | Comments | A creator page |
 | --- | --- | --- |
@@ -47,11 +47,11 @@ clips from `npm run stack -- --seed`.
 ## Status, honestly
 
 - This is the first session's foundation. What is listed under
-  [What works](#what-works) was run in a real browser against a real
-  PostgreSQL with the real migrations and the real encoder worker, on one
-  machine. It has **not** yet run on Supabase or on Cloudflare R2: there is no
-  YapTok project there yet. The stand in used instead is described in
-  [docs/features.md](docs/features.md#local-stack).
+  [What works](#what-works) was tested against a local PostgreSQL and the
+  local encoder worker. The Neon project contains the app schema and the
+  feature branch migrates authentication to Neon Managed Better Auth. Before
+  production sign-in is enabled, configure a Google OAuth web client in Neon
+  and set the required Vercel environment variables.
 - It is built for a video series and as a learning resource, not as a hardened
   product. It has unit tests, SQL tests of every access rule and a smoke test,
   but it has not been through a security audit and has not run at scale.
