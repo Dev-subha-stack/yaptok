@@ -13,7 +13,7 @@ export type R2Config = {
 };
 
 /**
- * Reads the R2 settings at request time, like lib/supabase/env.ts, so one
+ * Reads the R2 settings at request time, at request time, so one
  * Docker image works with whatever is in /opt/yaptok/.env.
  * Returns null when any of the four is missing. R2_ENDPOINT is optional: it
  * points the same code at another S3 compatible store (scripts/local-stack.mjs
