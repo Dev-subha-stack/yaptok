@@ -167,3 +167,17 @@ export async function deleteNeonAccount() {
     return { error: errorMessage(error, "Could not delete your authentication account.") };
   }
 }
+
+
+/** Delete the current Neon Managed Better Auth identity after the YapTok profile is removed. */
+export async function deleteNeonAccount() {
+  try {
+    const { data: session } = await getNeonAuth().getSession();
+    if (!session?.user) return { ok: true };
+    const { error } = await getNeonAuth().deleteUser();
+    if (error) return { error: errorMessage(error, "Could not delete your authentication account.") };
+    return { ok: true };
+  } catch (error) {
+    return { error: errorMessage(error, "Could not delete your authentication account.") };
+  }
+}
