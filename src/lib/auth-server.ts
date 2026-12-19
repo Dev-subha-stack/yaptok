@@ -87,7 +87,7 @@ function readTokenFromRequest(request?: Request): Promise<string> | string {
  */
 export async function getAuthFromRequest(request?: Request): Promise<SyncedUser | null> {
   const token = await readTokenFromRequest(request);
-  if (token.startsWith("yt1.")) return verifyFirebaseToken(token);
+  if (token.startsWith("yt1.")) return verifyYapinToken(token);
   return getNeonSessionUser();
 }
 
@@ -103,7 +103,7 @@ export async function getMediaViewerIdFromRequest(request?: Request): Promise<st
   if (cached && cached.expiresAt > now) return cached.banned ? null : cached.id;
 
   const user = token.startsWith("yt1.")
-    ? await verifyFirebaseToken(token)
+    ? await verifyYapinToken(token)
     : await getNeonSessionUser();
   if (!user || user.banned) return null;
 
@@ -122,7 +122,7 @@ export const getServerSessionUser = cache(async (): Promise<SyncedUser | null> =
   const cookieStore = await cookies();
   const externalToken = cookieStore.get(SESSION_COOKIE_NAME)?.value ?? "";
   if (externalToken.startsWith("yt1.")) {
-    const externalUser = await verifyFirebaseToken(externalToken);
+    const externalUser = await verifyYapinToken(externalToken);
     if (externalUser) return externalUser;
   }
   return getNeonSessionUser();
