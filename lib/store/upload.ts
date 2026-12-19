@@ -15,8 +15,7 @@ import {
   type UploadLimits,
   type Visibility,
 } from "@/lib/upload/rules";
-import { auth } from "@/src/lib/firebase.ts";
-import { getMemoryToken, setMemoryToken } from "@/src/lib/client-token.ts";
+import { getMemoryToken } from "@/src/lib/client-token.ts";
 
 /**
  * Where an upload is:
@@ -93,18 +92,8 @@ let running: { controller: AbortController; videoId: string | null; uploadId: st
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 
 async function currentBearerToken(): Promise<string | null> {
-  const mem = getMemoryToken();
-  if (mem) return mem;
-  if (auth.currentUser) {
-    try {
-      const fresh = await auth.currentUser.getIdToken();
-      setMemoryToken(fresh);
-      return fresh;
-    } catch {
-      return null;
-    }
-  }
-  return null;
+  const token = getMemoryToken();
+  return token?.startsWith("yt1.") ? token : null;
 }
 
 async function authHeaders(extra?: Record<string, string>): Promise<Record<string, string>> {
