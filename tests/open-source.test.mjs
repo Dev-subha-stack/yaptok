@@ -44,10 +44,10 @@ test("check-secrets passes placeholders and made up data", () => {
   const res = scan({
     "ok.txt": [
       "R2_SECRET_ACCESS_KEY=",
-      "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_replace_me",
+      "NEON_AUTH_COOKIE_SECRET=",
       "write to sam@example.com or noreply@anthropic.com",
       "listen on 127.0.0.1 and 10.0.0.5",
-      'const SERVICE_KEY_ENV = "SUPABASE_SERVICE_ROLE_KEY";',
+      'const AUTH_BASE_URL_ENV = "NEON_AUTH_BASE_URL";',
     ].join("\n"),
   });
   assert.equal(res.status, 0, res.stderr);
@@ -72,17 +72,12 @@ test("check-secrets catches keys, real addresses and public IPs", () => {
 test(".env.example names every setting the app reads", () => {
   const example = readFileSync(join(root, ".env.example"), "utf8");
   for (const name of [
-    "NEXT_PUBLIC_SUPABASE_URL",
-    "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
-    "R2_ACCOUNT_ID",
-    "R2_ACCESS_KEY_ID",
-    "R2_SECRET_ACCESS_KEY",
-    "R2_BUCKET",
-    "MEDIA_PUBLIC_URL",
+    "APP_URL", "DATABASE_URL", "NEON_AUTH_BASE_URL", "NEON_AUTH_COOKIE_SECRET",
+    "SQL_HOST", "SQL_USER", "SQL_PASSWORD", "SQL_DB_NAME",
+    "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "MEDIA_PUBLIC_URL",
   ]) {
     assert.match(example, new RegExp(`^${name}=`, "m"), `${name} is missing from .env.example`);
   }
-  assert.doesNotMatch(example, /\.supabase\.co/, "no real project URL in .env.example");
 });
 
 test("worker/.env.example names every setting the worker reads", () => {
@@ -125,12 +120,14 @@ test("the brand is ours: one mark, drawn in lib/brand.ts", async () => {
   assert.ok(css.includes(brand.BRAND.orangeDeep), "and the darker orange that buttons use");
 });
 
-test("the Supabase settings are never read in a way the build can freeze", () => {
-  const src = readFileSync(join(root, "lib/supabase/env.ts"), "utf8");
-  assert.match(src, /Reflect\.get\(process\.env, name\)/);
-  assert.doesNotMatch(src, /process\.env\.NEXT_PUBLIC|env\[SUPABASE_/);
-  // Nothing else in the app reads them directly.
-  for (const file of repoFiles().filter((f) => /^(app|components|lib)\//.test(f) && f !== "lib/supabase/env.ts")) {
-    assert.doesNotMatch(readFileSync(join(root, file), "utf8"), /process\.env\.NEXT_PUBLIC_SUPABASE|env\["NEXT_PUBLIC_SUPABASE/, file);
+test("Neon Auth settings are server-only runtime values", () => {
+  const src = readFileSync(join(root, "lib/auth/neon.ts"), "utf8");
+  assert.match(src, /process\.env\.NEON_AUTH_BASE_URL/);
+  assert.match(src, /process\.env\.NEON_AUTH_COOKIE_SECRET/);
+  assert.match(src, /import "server-only"/);
+  for (const file of repoFiles().filter((f) => /^(app|components|lib)\//.test(f))) {
+    if (file === "lib/auth/neon.ts") continue;
+    const text = readFileSync(join(root, file), "utf8");
+    assert.doesNotMatch(text, /NEXT_PUBLIC_NEON_AUTH_COOKIE_SECRET|NEXT_PUBLIC_NEON_AUTH_BASE_URL/, file);
   }
 });
