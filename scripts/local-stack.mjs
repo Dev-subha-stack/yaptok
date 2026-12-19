@@ -494,8 +494,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`\nlocal stack at ${BASE} (files in ${DATA_DIR})\n\nPut this in .env.local, then \`npm run dev\`:\n`);
   for (const [k, v] of Object.entries(appEnv())) console.log(`${k}=${v}`);
   console.log("\nFor the encoder worker (node worker/index.mjs), these as well:\n");
-  console.log(`SUPABASE_URL=${BASE}\nSUPABASE_SERVICE_ROLE_KEY=${SERVICE_KEY}\n`);
-  if (flag("--seed")) console.log("Made up accounts, all with the password yaptok-local: owner@example.com (admin), mira@example.com, tobi@example.com\n");
+  console.log("The encoder uses the DATABASE_URL and R2 settings printed above. Copy them into worker/.env.\n");
+  if (flag("--seed")) console.log("Demo profiles and videos were seeded. These rows are not authentication accounts; sign in with Neon Managed Better Auth.\n");
   const stop = () => pool.end().finally(() => process.exit(0));
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
