@@ -12,11 +12,11 @@ Owner: Antic. Sessions are filmed, so keep the structure clean and docs readable
 - Next.js 16 (App Router, TypeScript, Tailwind v4, Cache Components on). Read
   `node_modules/next/dist/docs/` before using a Next API: it differs from older versions.
 - React 19, zustand for client state (`lib/store/`)
-- Supabase (Postgres + Auth). Clients: `lib/supabase/client.ts` (browser) and
-  `lib/supabase/server.ts` (server, cookies). Both return `null` when the settings are
-  missing; the UI must keep working and show "database not connected".
-- Supabase settings are read at request time on the server (`lib/supabase/env.ts`),
-  never frozen into the build, so one Docker image works everywhere.
+- Neon PostgreSQL via Drizzle (`src/db/`) and Neon Managed Better Auth
+  (`lib/auth/neon.ts`). The server resolves the HttpOnly auth session and syncs
+  verified identities into the existing `public.users` / `public.profiles` tables.
+- Neon connection and Auth settings are server-only environment values. Never
+  expose the database URL, role password, or auth cookie secret to browser code.
 - Cloudflare R2 for files, hls.js for playback, the encoder worker in `worker/`
 - Our own look: dark by default with a light theme toggle, Roboto, colors as CSS
   variables in `app/globals.css`, the brand in `lib/brand.ts`. Phone first. Node 22, npm.
