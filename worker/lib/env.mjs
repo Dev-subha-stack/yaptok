@@ -2,8 +2,7 @@
 import { hostname, tmpdir } from "node:os";
 
 export const REQUIRED_ENV = [
-  "SUPABASE_URL",
-  "SUPABASE_SERVICE_ROLE_KEY",
+  "DATABASE_URL",
   "R2_ACCOUNT_ID",
   "R2_ACCESS_KEY_ID",
   "R2_SECRET_ACCESS_KEY",
@@ -25,8 +24,7 @@ export function readConfig(env = process.env) {
   const publicUrl = get("MEDIA_PUBLIC_URL").replace(/\/+$/, "");
   return {
     missing,
-    supabaseUrl: get("SUPABASE_URL"),
-    serviceRoleKey: get("SUPABASE_SERVICE_ROLE_KEY"),
+    databaseUrl: get("DATABASE_URL"),
     r2: {
       accountId: get("R2_ACCOUNT_ID"),
       accessKeyId: get("R2_ACCESS_KEY_ID"),
