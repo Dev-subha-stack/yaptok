@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import {
   getAuthFromRequest,
   SESSION_COOKIE_NAME,
-  verifyFirebaseToken,
+  verifyYapinToken,
 } from "@/src/lib/auth-server.ts";
 import { YAPIN_SESSION_TTL_S } from "@/src/lib/yapin-oauth.ts";
 import type { SyncedUser } from "@/src/db/users.ts";
