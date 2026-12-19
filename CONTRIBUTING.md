@@ -13,13 +13,13 @@ You need Node 22 and npm.
 
 ```bash
 npm install
-cp .env.example .env.local   # optional: fill in your Supabase and R2 settings
+cp .env.example .env.local   # optional: fill in your Neon Auth, PostgreSQL and R2 settings
 npm run dev                  # http://localhost:3000
 ```
 
 With nothing filled in the app still runs and shows "database not connected".
-To set up a database, run the files in `supabase/migrations/` in order, or
-make one file and paste it into the Supabase SQL editor:
+To set up Neon, create the `yaptok` database and run the files in
+`supabase/migrations/` in order using the Neon SQL editor:
 
 ```bash
 npm run db:migrations > all-migrations.sql
@@ -38,7 +38,7 @@ npx next start -p 3123 &
 node scripts/smoke.mjs http://localhost:3123
 ```
 
-If you changed something in `supabase/`, also run the SQL tests against a
+If you changed a PostgreSQL migration in `supabase/`, also run the SQL tests against a
 local Postgres 16. The script makes its own throwaway database on that server
 and drops it at the end:
 
