@@ -101,13 +101,11 @@ function mapJoinedUserRow(
 }
 
 /**
- * Loads an already-synced Cloud SQL user by internal UUID in one single JOIN.
+ * Loads an already-synced user by internal UUID in one single JOIN.
  */
 export async function getUserById(userId: string): Promise<SyncedUser | null> {
   const cached = userByIdCache.get(userId);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.user;
-  }
+  if (cached && cached.expiresAt > Date.now()) return cached.user;
   try {
     const [row] = await db
       .select({ user: users, profile: profiles, adminUserId: admins.userId })
@@ -127,14 +125,11 @@ export async function getUserById(userId: string): Promise<SyncedUser | null> {
 }
 
 /**
- * Read-only single-JOIN lookup by Firebase/external UID so existing users never
- * trigger an INSERT ... ON CONFLICT write on routine reads or media requests.
+ * Read-only lookup by external identity ID. Used by Yapin session resolution.
  */
 export async function getUserByUid(uid: string): Promise<SyncedUser | null> {
   const cached = userByUidCache.get(uid);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.user;
-  }
+  if (cached && cached.expiresAt > Date.now()) return cached.user;
   try {
     const [row] = await db
       .select({ user: users, profile: profiles, adminUserId: admins.userId })
@@ -154,8 +149,8 @@ export async function getUserByUid(uid: string): Promise<SyncedUser | null> {
 }
 
 /**
- * Upserts the Firebase or OAuth user into Cloud SQL `users` and ensures a
- * matching `profiles` row exists.
+ * Upserts the external identity into the app's Postgres users table and creates
+ * a default profile only when no profile exists.
  */
 export async function getOrCreateUser(
   uid: string,
@@ -165,7 +160,7 @@ export async function getOrCreateUser(
   preferredUsername?: string | null,
 ): Promise<SyncedUser> {
   try {
-    const safeEmail = email || `${uid}@firebase.local`;
+    const safeEmail = email || `${uid}@identity.local`;
     const [userRow] = await db
       .insert(users)
       .values({ uid, email: safeEmail })
@@ -199,7 +194,6 @@ export async function getOrCreateUser(
           })
           .onConflictDoNothing({ target: profiles.id });
       } catch {
-        // Retry with guaranteed-unique fallback username if defaultUsername collided
         await db
           .insert(profiles)
           .values({
@@ -246,4 +240,41 @@ export async function getOrCreateUser(
     console.error("Failed to sync user in database:", error);
     throw new Error("Database query failed. Please try again later.", { cause: error });
   }
+}
+
+/**
+ * Sync a Neon Auth identity to YapTok's existing users/profiles tables.
+ * When Neon has verified the email (for example, a Google OAuth account),
+ * migrate the old external UID onto that row so existing profiles, videos,
+ * follows, admin membership, and other foreign keys keep their UUIDs.
+ */
+export async function getOrCreateNeonUser(
+  uid: string,
+  email: string,
+  displayName?: string,
+  avatarUrl?: string | null,
+  emailVerified = false,
+): Promise<SyncedUser> {
+  const normalizedEmail = email.trim().toLowerCase();
+
+  if (emailVerified && normalizedEmail) {
+    try {
+      const [existing] = await db
+        .select({ id: users.id, uid: users.uid })
+        .from(users)
+        .where(eq(users.email, normalizedEmail))
+        .limit(1);
+
+      if (existing && existing.uid !== uid) {
+        await db.update(users).set({ uid, email: normalizedEmail }).where(eq(users.id, existing.id));
+        invalidateUserCache(existing.id);
+        invalidateUserCache(existing.uid);
+      }
+    } catch (error) {
+      console.error("Could not link verified Neon Auth identity to an existing profile:", error);
+      throw error;
+    }
+  }
+
+  return getOrCreateUser(uid, normalizedEmail, displayName, avatarUrl);
 }
