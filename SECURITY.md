@@ -17,12 +17,12 @@ report. If you found a leaked key, say where it is and we will rotate it.
 ## Supported versions
 
 Only the latest commit on `main` gets fixes. If you run your own copy, keep it
-up to date and keep your Supabase secret key and R2 keys out of the repository
+up to date and keep your Neon PostgreSQL credentials, Neon Auth cookie secret and R2 keys out of the repository
 (see `.env.example`).
 
 ## Scope
 
-- The code in this repository and the way it uses Supabase (row level security,
+- The code in this repository and the way it uses Neon PostgreSQL and Managed Better Auth (database functions,
   database functions, storage policies).
 - Leaked keys or personal data in the repository history.
 
