@@ -10,8 +10,7 @@ It takes about 15 minutes. Do the website first
 there. You need:
 
 - a [Hetzner Cloud](https://console.hetzner.cloud/) account
-- the Supabase **secret key** (service role) from the
-  [API keys page](https://console.neon.tech)
+- a Neon PostgreSQL connection string for the `yaptok` database
 - the R2 bucket the website uploads to, and an R2 API token for it
 - the database migrations applied (step 1 of the website guide)
 
@@ -36,7 +35,7 @@ worker code changed, GitHub builds a new image and the box switches to it within
    [GitHub's guide to creating an SSH key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent).
 7. Click **Create & Buy now** and copy the server's **IPv4 address**.
 
-The encoder only makes outgoing connections (to Supabase and R2), so it needs no
+The encoder only makes outgoing connections (to Neon PostgreSQL and R2), so it needs no
 domain and no open ports besides SSH.
 
 Hetzner docs: [Creating a server](https://docs.hetzner.com/cloud/servers/getting-started/creating-a-server/)
@@ -68,8 +67,7 @@ Paste this and fill in your values after each `=` (every setting is also
 explained in [`worker/.env.example`](../../worker/.env.example)):
 
 ```bash
-DATABASE_URL=https://<project-ref>.supabase.co
-=
+DATABASE_URL=postgresql://<role>:<password>@<neon-host>/<database>?sslmode=require
 R2_ACCOUNT_ID=
 R2_ACCESS_KEY_ID=
 R2_SECRET_ACCESS_KEY=
@@ -86,14 +84,14 @@ Where each value comes from:
 
 | Name | Where to find it |
 | --- | --- |
-| `` | [API keys](https://console.neon.tech), your Neon PostgreSQL role password, kept only on the encoder host |
+| `DATABASE_URL` | Neon Console connection details for database `yaptok`. Choose the pooled connection and keep the role password only on the encoder host. |
 | `R2_ACCOUNT_ID` | the [R2 overview page](https://dash.cloudflare.com/?to=/:account/r2/overview), **Account ID** |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | [Manage R2 API Tokens](https://dash.cloudflare.com/?to=/:account/r2/api-tokens), **Create API token** with **Object Read & Write** on the clip bucket only. A separate token for the encoder makes it easy to revoke. |
 | `R2_BUCKET` | the name of the clip bucket, the same as the website uses |
 | `WORKER_NAME` | optional, shown in the `encode_jobs.worker` column. Defaults to the server's name. Give every encoder box its own. |
 | `MEDIA_PUBLIC_URL` | optional. If you connected a [custom domain to the bucket](https://developers.cloudflare.com/r2/buckets/public-buckets/) and set `MEDIA_PUBLIC_URL` on the website, put the same value here and `thumbnail_url` is filled in with a link on that domain. Without it the website makes a short lived link to the cover itself. |
 
-The installer refuses to run until the first six are filled in.
+The installer refuses to run until `DATABASE_URL` and the four R2 settings are filled in.
 
 Two more settings exist, `WORK_DIR` and `STATE_DIR`. On the box you do not set
 them: the image already points them at `/work` and `/state`, which are the folders
