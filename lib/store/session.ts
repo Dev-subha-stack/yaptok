@@ -1,7 +1,6 @@
 import { create } from "zustand";
 import type { PublicSettings } from "@/lib/site/settings-core";
 import { DEFAULT_SETTINGS } from "@/lib/site/settings-core";
-import type { SupabaseConfig } from "@/lib/supabase/env";
 
 /** What the browser knows about the signed in person. Never secrets. */
 export type SessionUser = {
@@ -14,7 +13,6 @@ export type SessionUser = {
 };
 
 export type SessionValues = {
-  config: SupabaseConfig | null;
   user: SessionUser | null;
   /** Feature flags already evaluated for this person: key to on or off. */
   flags: Record<string, boolean>;
@@ -35,7 +33,6 @@ type SessionState = SessionValues & {
 
 export const useSession = create<SessionState>((set) => ({
   loaded: false,
-  config: null,
   user: null,
   flags: {},
   admin: false,
