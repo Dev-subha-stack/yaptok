@@ -3,23 +3,21 @@ import { createHash } from "node:crypto";
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { connection } from "next/server";
-import { adminAuth } from "./firebase-admin.ts";
+import { getNeonAuth } from "@/lib/auth/neon";
 import { verifyYapinSessionToken } from "./yapin-oauth.ts";
-import { getOrCreateUser, getUserById, getUserByUid, type SyncedUser } from "../db/users.ts";
+import { getOrCreateNeonUser, getUserById, type SyncedUser } from "../db/users.ts";
 
+/** Legacy cookie name retained for signed Yapin sessions only. */
 export const SESSION_COOKIE_NAME = "yaptok_fb_token";
 
 type CachedViewer = {
   id: string;
-  uid: string;
   banned: boolean;
   expiresAt: number;
 };
 
 const MEDIA_VIEWER_TTL_MS = 20_000;
-const FIREBASE_UID_TTL_MS = 30_000;
 const mediaViewerCache = new Map<string, CachedViewer>();
-const firebaseUidCache = new Map<string, { uid: string; email: string; name?: string; picture: string | null; expiresAt: number }>();
 
 function tokenKey(token: string): string {
   return createHash("sha256").update(token).digest("hex").slice(0, 32);
@@ -28,8 +26,8 @@ function tokenKey(token: string): string {
 function pruneCache<T extends { expiresAt: number }>(map: Map<string, T>, maxSize = 400) {
   if (map.size < maxSize) return;
   const now = Date.now();
-  for (const [k, v] of map.entries()) {
-    if (v.expiresAt <= now) map.delete(k);
+  for (const [key, value] of map.entries()) {
+    if (value.expiresAt <= now) map.delete(key);
   }
   while (map.size >= maxSize) {
     const oldest = map.keys().next().value;
@@ -38,102 +36,95 @@ function pruneCache<T extends { expiresAt: number }>(map: Map<string, T>, maxSiz
   }
 }
 
-async function resolveFirebaseClaims(token: string) {
-  const key = tokenKey(token);
-  const cached = firebaseUidCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) return cached;
+/**
+ * Kept as a compatibility export for callers that used the old name.
+ * Firebase ID tokens are no longer accepted; only signed Yapin tokens are
+ * verified here. Neon Managed Better Auth sessions are read via getSession().
+ */
+export async function verifyFirebaseToken(token: string): Promise<SyncedUser | null> {
+  if (!token || !token.startsWith("yt1.")) return null;
 
-  const decoded = await adminAuth.verifyIdToken(token);
-  const expMs = typeof decoded.exp === "number" ? decoded.exp * 1000 : Date.now() + FIREBASE_UID_TTL_MS;
-  const entry = {
-    uid: decoded.uid,
-    email: typeof decoded.email === "string" ? decoded.email : "",
-    name: typeof decoded.name === "string" ? decoded.name : undefined,
-    picture: typeof decoded.picture === "string" ? decoded.picture : null,
-    expiresAt: Math.min(Date.now() + FIREBASE_UID_TTL_MS, expMs),
-  };
-  if (entry.expiresAt > Date.now()) {
-    pruneCache(firebaseUidCache);
-    firebaseUidCache.set(key, entry);
-  }
-  return entry;
+  const payload = verifyYapinSessionToken(token);
+  if (!payload) return null;
+
+  const user = await getUserById(payload.sub);
+  if (!user || user.uid !== payload.uid || user.banned) return null;
+  return user;
 }
 
-export async function verifyFirebaseToken(token: string): Promise<SyncedUser | null> {
-  if (!token) return null;
-
-  if (token.startsWith("yt1.")) {
-    const payload = verifyYapinSessionToken(token);
-    if (!payload) return null;
-    const user = await getUserById(payload.sub);
-    if (!user || user.uid !== payload.uid || user.banned) return null;
-    return user;
-  }
-
+async function getNeonSessionUser(): Promise<SyncedUser | null> {
   try {
-    const claims = await resolveFirebaseClaims(token);
-    const existing = await getUserByUid(claims.uid);
-    const user =
-      existing ?? (await getOrCreateUser(claims.uid, claims.email, claims.name, claims.picture));
-    if (user.banned) return null;
-    return user;
-  } catch {
+    const { data } = await getNeonAuth().getSession();
+    const identity = data?.user;
+    if (!identity?.id || !identity.email) return null;
+
+    const user = await getOrCreateNeonUser(
+      identity.id,
+      identity.email,
+      identity.name ?? undefined,
+      identity.image ?? null,
+      identity.emailVerified === true,
+    );
+
+    return user.banned ? null : user;
+  } catch (error) {
+    console.error("Failed to read Neon Auth session:", error instanceof Error ? error.message : String(error));
     return null;
   }
 }
 
 function readTokenFromRequest(request?: Request): Promise<string> | string {
   const authHeader = request?.headers.get("authorization");
-  if (authHeader && authHeader.startsWith("Bearer ")) {
+  if (authHeader?.startsWith("Bearer ")) {
     const token = authHeader.slice("Bearer ".length).trim();
     if (token) return token;
   }
-  return cookies().then((c) => c.get(SESSION_COOKIE_NAME)?.value ?? "");
+  return cookies().then((cookieStore) => cookieStore.get(SESSION_COOKIE_NAME)?.value ?? "");
 }
 
 /**
- * Reads the auth token (Firebase ID token or signed Yapin' session token) from
- * the Authorization Bearer header or the HttpOnly session cookie and returns
- * the synced Cloud SQL user.
+ * Resolves signed Yapin bearer/cookie sessions first, then the Neon Managed
+ * Better Auth session attached to the current request.
  */
 export async function getAuthFromRequest(request?: Request): Promise<SyncedUser | null> {
   const token = await readTokenFromRequest(request);
-  if (!token) return null;
-  return verifyFirebaseToken(token);
+  if (token.startsWith("yt1.")) return verifyFirebaseToken(token);
+  return getNeonSessionUser();
 }
 
 /**
- * Short-TTL cached viewer id lookup for high-frequency media segment and range
- * requests so streaming a video never hammers Firebase or Cloud SQL per chunk.
+ * Short-lived viewer cache for media range/segment requests. Neon sessions
+ * are resolved once per viewer window; Yapin tokens remain supported.
  */
 export async function getMediaViewerIdFromRequest(request?: Request): Promise<string | null> {
   const token = await readTokenFromRequest(request);
-  if (!token) return null;
-
-  const key = tokenKey(token);
+  const cacheKey = token ? tokenKey(token) : "neon-session";
   const now = Date.now();
-  const cached = mediaViewerCache.get(key);
-  if (cached && cached.expiresAt > now) {
-    return cached.banned ? null : cached.id;
-  }
+  const cached = mediaViewerCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) return cached.banned ? null : cached.id;
 
-  const user = await verifyFirebaseToken(token);
-  if (!user) return null;
+  const user = token.startsWith("yt1.")
+    ? await verifyFirebaseToken(token)
+    : await getNeonSessionUser();
+  if (!user || user.banned) return null;
+
   pruneCache(mediaViewerCache);
-  mediaViewerCache.set(key, {
+  mediaViewerCache.set(cacheKey, {
     id: user.id,
-    uid: user.uid,
-    banned: user.banned,
+    banned: false,
     expiresAt: now + MEDIA_VIEWER_TTL_MS,
   });
-  return user.banned ? null : user.id;
+  return user.id;
 }
 
-/** Per-request cached server session lookup for Server Components. */
+/** Per-request cached session lookup for Server Components and route handlers. */
 export const getServerSessionUser = cache(async (): Promise<SyncedUser | null> => {
   await connection();
   const cookieStore = await cookies();
-  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value ?? "";
-  if (!token) return null;
-  return verifyFirebaseToken(token);
+  const externalToken = cookieStore.get(SESSION_COOKIE_NAME)?.value ?? "";
+  if (externalToken.startsWith("yt1.")) {
+    const externalUser = await verifyFirebaseToken(externalToken);
+    if (externalUser) return externalUser;
+  }
+  return getNeonSessionUser();
 });
