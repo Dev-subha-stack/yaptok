@@ -1,23 +1,84 @@
-// The worker RPCs from supabase/migrations/005_processing.sql (the encode
-// queue and the storage_cleanup queue), called with the service role key. Only this box ever holds that key.
-import { createClient } from "@supabase/supabase-js";
+// Direct PostgreSQL adapter for the encoder RPCs hosted on Neon.
+import pg from "pg";
 
-export function createSupabase(url, serviceRoleKey) {
-  return createClient(url, serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+const { Pool } = pg;
+
+const RPC_SQL = {
+  claim_encode_job: {
+    sql: "select * from public.claim_encode_job($1)",
+    args: ({ worker }) => [worker],
+    mode: "rows",
+  },
+  encode_progress: {
+    sql: "select public.encode_progress($1, $2) as result",
+    args: ({ job_id, pct }) => [job_id, pct],
+    mode: "scalar",
+  },
+  encode_done: {
+    sql: "select public.encode_done($1, $2, $3, $4, $5, $6, $7, $8::jsonb) as result",
+    args: ({ job_id, duration_s, width, height, hls_key, thumbnail_url, preview_sprite_key, renditions }) => [
+      job_id, duration_s, width, height, hls_key, thumbnail_url, preview_sprite_key, JSON.stringify(renditions),
+    ],
+    mode: "scalar",
+  },
+  encode_failed: {
+    sql: "select public.encode_failed($1, $2, $3) as result",
+    args: ({ job_id, error, retry }) => [job_id, error, retry],
+    mode: "scalar",
+  },
+  claim_cleanup: {
+    sql: "select * from public.claim_cleanup($1, $2)",
+    args: ({ worker, lim = 20 }) => [worker, lim],
+    mode: "rows",
+  },
+  cleanup_done: {
+    sql: "select public.cleanup_done($1, $2)",
+    args: ({ cleanup_id, deleted }) => [cleanup_id, deleted ?? null],
+    mode: "none",
+  },
+  cleanup_failed: {
+    sql: "select public.cleanup_failed($1, $2)",
+    args: ({ cleanup_id, error }) => [cleanup_id, error],
+    mode: "none",
+  },
+};
+
+export function createPostgresClient(connectionString) {
+  if (!connectionString) throw new Error("DATABASE_URL is required.");
+  const pool = new Pool({
+    connectionString,
+    ssl: { rejectUnauthorized: true },
+    max: 3,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 15_000,
   });
+
+  return {
+    async rpc(name, args = {}) {
+      const command = RPC_SQL[name];
+      if (!command) return { data: null, error: { message: `Unknown worker database operation: ${name}` } };
+      try {
+        const result = await pool.query(command.sql, command.args(args));
+        if (command.mode === "rows") return { data: result.rows, error: null };
+        if (command.mode === "scalar") return { data: result.rows[0]?.result ?? null, error: null };
+        return { data: null, error: null };
+      } catch (error) {
+        return { data: null, error: { message: error instanceof Error ? error.message : String(error) } };
+      }
+    },
+    end: () => pool.end(),
+  };
 }
 
 function rpcError(name, error) {
   return new Error(`${name}: ${error.message ?? "database error"}`);
 }
 
-/** The queue, on top of a Supabase client. */
-export function createDb(supabase) {
+/** The queue interface, backed by a PostgreSQL RPC-compatible client. */
+export function createDb(database) {
   return {
-    /** The next job for this worker, or null when there is nothing to do. */
     async claim(worker) {
-      const { data, error } = await supabase.rpc("claim_encode_job", { worker });
+      const { data, error } = await database.rpc("claim_encode_job", { worker });
       if (error) throw rpcError("claim_encode_job", error);
       const row = Array.isArray(data) ? data[0] : data;
       if (!row?.job_id) return null;
@@ -29,22 +90,19 @@ export function createDb(supabase) {
         sourceBytes: row.source_bytes === null ? null : Number(row.source_bytes),
         sourceMime: row.source_mime,
         attempt: Number(row.attempt),
-        // Where the creator put the cover frame, in seconds, or null.
         coverAt: row.cover_at === null || row.cover_at === undefined ? null : Number(row.cover_at),
-        // The longest a clip can be (the upload_max_seconds site setting), or null.
         maxSeconds: row.max_seconds === null || row.max_seconds === undefined ? null : Number(row.max_seconds),
       };
     },
 
-    /** False when the job is not running any more (taken back as stale). */
     async progress(jobId, pct) {
-      const { data, error } = await supabase.rpc("encode_progress", { job_id: jobId, pct });
+      const { data, error } = await database.rpc("encode_progress", { job_id: jobId, pct });
       if (error) throw rpcError("encode_progress", error);
       return data !== false;
     },
 
     async done(jobId, r) {
-      const { error } = await supabase.rpc("encode_done", {
+      const { error } = await database.rpc("encode_done", {
         job_id: jobId,
         duration_s: r.durationS,
         width: r.width,
@@ -57,27 +115,25 @@ export function createDb(supabase) {
       if (error) throw rpcError("encode_done", error);
     },
 
-    /** 'queued' when it will be tried again, 'failed' when the video is failed. */
     async failed(jobId, message, retry = true) {
-      const { data, error } = await supabase.rpc("encode_failed", { job_id: jobId, error: message, retry });
+      const { data, error } = await database.rpc("encode_failed", { job_id: jobId, error: message, retry });
       if (error) throw rpcError("encode_failed", error);
       return data;
     },
 
-    /** The next R2 folders to empty (005_processing.sql): [{ id, prefix, attempt }]. */
     async claimCleanup(worker, lim) {
-      const { data, error } = await supabase.rpc("claim_cleanup", { worker, lim });
+      const { data, error } = await database.rpc("claim_cleanup", { worker, lim });
       if (error) throw rpcError("claim_cleanup", error);
       return (Array.isArray(data) ? data : []).map((r) => ({ id: r.id, prefix: r.prefix, attempt: Number(r.attempt) }));
     },
 
     async cleanupDone(id, deleted) {
-      const { error } = await supabase.rpc("cleanup_done", { cleanup_id: id, deleted });
+      const { error } = await database.rpc("cleanup_done", { cleanup_id: id, deleted });
       if (error) throw rpcError("cleanup_done", error);
     },
 
     async cleanupFailed(id, message) {
-      const { error } = await supabase.rpc("cleanup_failed", { cleanup_id: id, error: message });
+      const { error } = await database.rpc("cleanup_failed", { cleanup_id: id, error: message });
       if (error) throw rpcError("cleanup_failed", error);
     },
   };
