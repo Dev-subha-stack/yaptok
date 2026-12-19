@@ -37,11 +37,10 @@ function pruneCache<T extends { expiresAt: number }>(map: Map<string, T>, maxSiz
 }
 
 /**
- * Kept as a compatibility export for callers that used the old name.
- * Firebase ID tokens are no longer accepted; only signed Yapin tokens are
- * verified here. Neon Managed Better Auth sessions are read via getSession().
+ * Verify only Yapin's signed external session token. Neon Managed Better Auth
+ * sessions are read separately through getSession().
  */
-export async function verifyFirebaseToken(token: string): Promise<SyncedUser | null> {
+export async function verifyYapinToken(token: string): Promise<SyncedUser | null> {
   if (!token || !token.startsWith("yt1.")) return null;
 
   const payload = verifyYapinSessionToken(token);
