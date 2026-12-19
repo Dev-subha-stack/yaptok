@@ -17,11 +17,17 @@ function isExpectedIdleTermination(err: unknown): boolean {
 
 export const createPool = () => {
   if (!global._postgresPool) {
+    const neonHost = process.env.SQL_HOST?.endsWith(".neon.tech") === true ||
+      process.env.DATABASE_URL?.includes(".neon.tech") === true;
+
     global._postgresPool = new Pool({
+      connectionString: process.env.DATABASE_URL || undefined,
       host: process.env.SQL_HOST,
       user: process.env.SQL_USER,
       password: process.env.SQL_PASSWORD,
       database: process.env.SQL_DB_NAME,
+      // Neon requires TLS; keep certificate verification enabled.
+      ssl: neonHost ? { rejectUnauthorized: true } : undefined,
       max: 10,
       idleTimeoutMillis: 30000,
       allowExitOnIdle: true,
@@ -29,10 +35,12 @@ export const createPool = () => {
     });
 
     global._postgresPool.on("error", (err) => {
-      // Cloud SQL Developer edition scales to zero and closes idle sockets with 57P01;
-      // pg.Pool automatically evicts the closed client and opens a new one on next query.
+      // Neon may close idle sockets while its compute scales to zero.
       if (isExpectedIdleTermination(err)) return;
-      console.error("Unexpected error on idle SQL pool client:", err instanceof Error ? err.message : String(err));
+      console.error(
+        "Unexpected error on idle SQL pool client:",
+        err instanceof Error ? err.message : String(err),
+      );
     });
   }
   return global._postgresPool;
