@@ -7,6 +7,7 @@ import { callRpc } from "@/lib/social/client";
 import { useSession } from "@/lib/store/session";
 import { setMemoryToken } from "@/src/lib/client-token.ts";
 import { deleteNeonAccount } from "@/app/auth/actions";
+import { deleteNeonAccount } from "@/app/auth/actions";
 import { BirthdayFields, birthdayValue, emptyBirthday } from "./BirthdayFields";
 import { FieldNote, FormError, TextField } from "./fields";
 import { useUsernameCheck, usernameNote } from "./useUsernameCheck";
