@@ -34,7 +34,7 @@ export function AuthCard({
   );
 }
 
-/** Shown in place of a form when the Supabase settings are missing. */
+/** Shown in place of a form when the Neon database settings are missing. */
 export function DbNotConnected() {
   return (
     <div role="status" className="rounded-xl border border-divider bg-hover px-4 py-3 text-[14px] leading-5 text-text">
